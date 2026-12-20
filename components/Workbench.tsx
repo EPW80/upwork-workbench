@@ -22,6 +22,10 @@ export type SessionStatus = {
     role: string;
     orgUid: string;
   } | null;
+  drafting?: {
+    anthropic: boolean;
+    openai: boolean;
+  };
 };
 
 type View =
@@ -318,6 +322,29 @@ export function Workbench({
     }
   }
 
+  async function draftLetter() {
+    const id =
+      pickString(selectedJob ?? undefined, ["id", "job_id"]) ??
+      (selectedJob ? jobId(selectedJob) : "");
+    setBusy(true);
+    setError("");
+    try {
+      const result = await api<{ coverLetter: string; provider: string }>(
+        "/api/proposals/draft",
+        {
+          method: "POST",
+          body: JSON.stringify({ jobId: id }),
+        },
+      );
+      setCoverLetter(result.coverLetter);
+      setReviewed(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Draft failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function createPreview() {
     const id =
       pickString(selectedJob ?? undefined, ["id", "job_id"]) ??
@@ -394,7 +421,9 @@ export function Workbench({
           </button>
           <p className="fine">
             Open this app on the loopback URL from the dev server so the OAuth
-            callback stays on 127.0.0.1.
+            callback stays on 127.0.0.1. After sign-in, local agents can use
+            /api/mcp. Cover-letter drafting uses a Claude or OpenAI key and
+            still waits for your review.
           </p>
         </section>
       </main>
@@ -444,6 +473,7 @@ export function Workbench({
         <div className="top-actions">
           <span className="chip">Connects {connects ?? "—"}</span>
           <span className="chip">{status.mode ?? "mcp"} mode</span>
+          <span className="chip">MCP /api/mcp</span>
           <button className="ghost" onClick={() => void disconnect()}>
             Disconnect
           </button>
@@ -914,6 +944,15 @@ export function Workbench({
                     I reviewed this draft and want Upwork to create a preview.
                   </label>
                   <div className="row">
+                    <button
+                      className="ghost"
+                      disabled={busy || !(status.drafting?.anthropic || status.drafting?.openai)}
+                      onClick={() => void draftLetter()}
+                    >
+                      {status.drafting?.anthropic || status.drafting?.openai
+                        ? "Draft cover letter"
+                        : "Add a model key to draft"}
+                    </button>
                     <button className="solid" onClick={() => void createPreview()}>
                       Create proposal preview
                     </button>

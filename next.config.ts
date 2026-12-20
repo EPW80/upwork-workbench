@@ -6,6 +6,7 @@ const nextConfig: NextConfig = {
   serverExternalPackages: [
     "@modelcontextprotocol/client",
     "@modelcontextprotocol/core",
+    "@modelcontextprotocol/server",
   ],
 };
 

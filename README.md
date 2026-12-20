@@ -2,7 +2,9 @@
 
 Local freelancer desk for [Upwork's official MCP server](https://www.upwork.com/ai/mcp).
 
-This app is an MCP **client**. It signs in with OAuth 2.1, then uses `https://mcp.upwork.com/mcp` to search jobs, inspect Connects, draft proposals, and manage invitations, offers, contracts, milestones, and messages.
+This app is an MCP **client** of `https://mcp.upwork.com/mcp`. It signs in with OAuth 2.1, then searches jobs, inspects Connects, drafts proposals, and manages invitations, offers, contracts, milestones, and messages.
+
+It also runs a local MCP **bridge** so Claude Desktop, Cursor, or another host can call the same signed-in session. The bridge is TypeScript, using the current `@modelcontextprotocol/server` SDK. It is not a second Upwork implementation.
 
 ## Run locally
 
@@ -16,6 +18,70 @@ Open [http://127.0.0.1:3000](http://127.0.0.1:3000). The dev server binds to loo
 1. Click **Connect Upwork**.
 2. Approve access in the Upwork browser window.
 3. Choose a freelancer or agency account if more than one is returned.
+
+## Local MCP bridge
+
+The desk must be signed in before bridge tools can read Upwork.
+
+**Streamable HTTP**, while the desk is running:
+
+```text
+http://127.0.0.1:3000/api/mcp
+```
+
+Use the same port as the desk. The endpoint rejects non-loopback `Host` and `Origin` headers.
+
+**stdio**, for hosts that launch a local process:
+
+```bash
+npm run mcp
+```
+
+Claude Desktop example:
+
+```json
+{
+  "mcpServers": {
+    "upwork-workbench": {
+      "command": "npx",
+      "args": ["tsx", "mcp/stdio.ts"],
+      "cwd": "/absolute/path/to/upwork-workbench"
+    }
+  }
+}
+```
+
+On Windows, `cwd` can use forward slashes. The stdio process reads the same `.data/` vault as the desk. Prefer the HTTP endpoint while the desk is open so both do not refresh the same Upwork tokens at once.
+
+Bridge tools can search jobs, load a profile, prepare a proposal, and draft a letter. `save_job`, `preview_proposal`, and `confirm_proposal` require `confirmed: true` after a human review. Offer, milestone, and message writes stay on the desk.
+
+## Model drafting
+
+MCP stays model-agnostic. The desk can ask Claude or OpenAI to draft a cover letter from the job and profile returned by Upwork MCP:
+
+1. The model receives the job and profile.
+2. It returns letter text only.
+3. You edit the letter.
+4. Upwork still requires a preview and a second confirmation before submit.
+
+Copy `.env.example` to `.env.local` and set `ANTHROPIC_API_KEY` and/or `OPENAI_API_KEY`. Keys stay on the server. A draft never submits a proposal.
+
+The connected host can do the same loop itself: user prompt → model → bridge tool call → Upwork MCP → result → model → reply.
+
+## Hosting
+
+Keep this app on loopback. Upwork OAuth callbacks and the local token vault are built for `127.0.0.1`. A public ECS, Lambda, or EC2 deploy would expose the signed-in session and break the callback allowlist this desk relies on.
+
+If you later host a different MCP server that does not hold Upwork OAuth tokens:
+
+| Scenario | Fit |
+| --- | --- |
+| Local desk or Claude Desktop | stdio or loopback Streamable HTTP |
+| One machine on a private network | process manager plus TLS in front |
+| Shared production service | container platform, private network, auth in front of HTTP |
+| Low, bursty traffic | a function host in front of an HTTP MCP handler |
+
+Any hosted HTTP MCP server still needs authentication, TLS, a private network, and secrets kept out of the image.
 
 ## Safety
 
@@ -32,6 +98,7 @@ Use of this app is subject to the [Upwork API & MCP Terms of Use](https://www.up
 ## Scripts
 
 - `npm run dev` — local desk on `127.0.0.1:3000`
+- `npm run mcp` — stdio MCP bridge
 - `npm run typecheck` — TypeScript
-- `npm test` — OAuth state and preview-confirm gates
+- `npm test` — OAuth, confirm, draft, and loopback gates
 - `npm run build` — production build
