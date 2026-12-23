@@ -14,11 +14,11 @@ npm run build
 Expected:
 
 - Typecheck exits 0
-- Vitest: 4 files, 12 tests
+- Vitest: 6 files, 24 tests
 - Lint exits 0
 - Build lists `/api/mcp` and `/api/proposals/draft`
 
-Current tests cover OAuth state, confirm gates, draft prompt rules, and the loopback guard. They do not call live Upwork.
+Current tests cover OAuth state, confirm gates, draft prompt rules, the loopback guard, tool call envelopes, and job id and title parsing. They do not call live Upwork.
 
 ## Desk smoke test
 

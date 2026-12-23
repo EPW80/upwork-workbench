@@ -44,7 +44,11 @@ execute_tool {
 }
 ```
 
-`list_accounts`, `get_tool_help`, `search_tools`, and `execute_tool` stay unwrapped. If Upwork changes compact-mode argument names, start in `lib/mcp/session.ts`.
+`list_accounts`, `get_tool_help`, `search_tools`, and `execute_tool` stay unwrapped.
+
+In full mode, action tools take `{ action, org_uid, params: { ... } }`. The server silently ignores arguments left at the top level, so `find_jobs` with `action: "get"` fails with "id is required" if `id` is not inside `params`. Tool names are matched bare or with Upwork's namespace prefix, such as `upwork__list_accounts`.
+
+Both envelopes are built by `buildToolCall()` in `lib/mcp/envelope.ts`, which has no session or vault imports so `tests/envelope.test.ts` can cover it. If Upwork changes argument names in either mode, start there.
 
 ## Desk data flow
 

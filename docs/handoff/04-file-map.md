@@ -8,7 +8,7 @@
 | `app/page.tsx` | Server load of session, dashboard, jobs |
 | `app/globals.css` | Desk layout and tokens |
 | `components/Workbench.tsx` | Client UI for every desk view |
-| `lib/ui-jobs.ts` | Normalize job lists for the queue |
+| `lib/ui-jobs.ts` | Normalize job lists; read job id and title from search rows or nested `find_jobs` get results |
 | `lib/config.ts` | Upwork URL, loopback host, port, cache TTLs |
 | `lib/http.ts` | JSON success and error helpers |
 | `lib/json.ts` | Loose payload readers |
@@ -19,6 +19,7 @@
 | Path | Role |
 | --- | --- |
 | `lib/mcp/session.ts` | Connect, OAuth, compact mode, `callUpwork` |
+| `lib/mcp/envelope.ts` | Build the `{ name, arguments }` sent to Upwork in full and compact mode |
 | `lib/mcp/oauth-provider.ts` | MCP OAuth client provider |
 | `lib/mcp/vault.ts` | AES-256-GCM vault in `.data/` |
 | `lib/mcp/parse.ts` | Tool result, accounts, preview fields |
@@ -67,6 +68,8 @@
 | `tests/confirm-gate.test.ts` | Confirm and preview gates |
 | `tests/draft.test.ts` | Draft prompt and provider choice |
 | `tests/loopback.test.ts` | Loopback host parsing and rejection |
+| `tests/envelope.test.ts` | Tool call envelopes and namespaced tool names |
+| `tests/ui-jobs.test.ts` | Job id and title from flat and nested payloads |
 
 ## Config
 
@@ -75,6 +78,6 @@
 | `package.json` | Scripts and dependencies |
 | `next.config.ts` | Cache Components, MCP externals |
 | `tsconfig.json` | `@/*` paths, Node types |
-| `vitest.config.mts` | Node tests |
+| `vitest.config.mts` | Node tests, `@/*` alias |
 | `.env.example` | Optional model key names |
-| `.gitignore` | Ignores `.data/`, `.env*`, build output |
+| `.gitignore` | Ignores `.data/`, `.env*`, `personal/`, build output |
