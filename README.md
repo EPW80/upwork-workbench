@@ -2,6 +2,8 @@
 
 Local freelancer desk for [Upwork's official MCP server](https://www.upwork.com/ai/mcp).
 
+Receiving developers should start at [HANDOFF.md](HANDOFF.md).
+
 This app is an MCP **client** of `https://mcp.upwork.com/mcp`. It signs in with OAuth 2.1, then searches jobs, inspects Connects, drafts proposals, and manages invitations, offers, contracts, milestones, and messages.
 
 It also runs a local MCP **bridge** so Claude Desktop, Cursor, or another host can call the same signed-in session. The bridge is TypeScript, using the current `@modelcontextprotocol/server` SDK. It is not a second Upwork implementation.
