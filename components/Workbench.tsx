@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { firstArray, isRecord, pickNumber, pickString } from "@/lib/json";
-import { jobRows } from "@/lib/ui-jobs";
+import { jobId, jobRows, jobTitle } from "@/lib/ui-jobs";
 
 export type SessionStatus = {
   connected: boolean;
@@ -51,18 +51,6 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
     throw new Error(data.error || "Request failed");
   }
   return data;
-}
-
-function jobTitle(job: Record<string, unknown>): string {
-  return pickString(job, ["title", "job_title", "name"]) ?? "Untitled job";
-}
-
-function jobId(job: Record<string, unknown>): string {
-  return (
-    pickString(job, ["id", "job_id", "ciphertext", "uid"]) ??
-    pickString(isRecord(job.job) ? job.job : undefined, ["id", "ciphertext"]) ??
-    ""
-  );
 }
 
 function pretty(value: unknown): string {
@@ -282,7 +270,8 @@ export function Workbench({
       );
       setJobDetail(payload.job);
       const detail = isRecord(payload.job) ? payload.job : job;
-      setSelectedJob(detail);
+      // Keep the id we opened it by if the detail shape ever hides it.
+      setSelectedJob(jobId(detail) ? detail : { ...detail, id });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not open job");
       setJobDetail(job);
@@ -323,9 +312,7 @@ export function Workbench({
   }
 
   async function draftLetter() {
-    const id =
-      pickString(selectedJob ?? undefined, ["id", "job_id"]) ??
-      (selectedJob ? jobId(selectedJob) : "");
+    const id = selectedJob ? jobId(selectedJob) : "";
     setBusy(true);
     setError("");
     try {
@@ -346,9 +333,7 @@ export function Workbench({
   }
 
   async function createPreview() {
-    const id =
-      pickString(selectedJob ?? undefined, ["id", "job_id"]) ??
-      (selectedJob ? jobId(selectedJob) : "");
+    const id = selectedJob ? jobId(selectedJob) : "";
     setBusy(true);
     setError("");
     try {
@@ -962,8 +947,7 @@ export function Workbench({
                         void api("/api/jobs", {
                           method: "POST",
                           body: JSON.stringify({
-                            jobId:
-                              pickString(detail, ["id", "job_id"]) ?? jobId(detail),
+                            jobId: jobId(detail),
                             confirmed: true,
                           }),
                         }).catch((err: unknown) =>

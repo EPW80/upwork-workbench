@@ -10,6 +10,7 @@ import {
   storedOAuthState,
   WorkbenchOAuthProvider,
 } from "@/lib/mcp/oauth-provider";
+import { buildToolCall, resolveToolName } from "@/lib/mcp/envelope";
 import { parseAccounts, parseToolResult, type ToolPayload, type UpworkAccount } from "@/lib/mcp/parse";
 import { clearVaultSecrets, readVault, updateVault } from "@/lib/mcp/vault";
 import { PreviewLedger } from "@/lib/security/confirm-gate";
@@ -85,7 +86,7 @@ async function listToolNames(client: Client): Promise<string[]> {
 }
 
 function detectMode(tools: string[]): ToolMode {
-  return tools.includes("execute_tool") && tools.includes("search_tools")
+  return hasTool(tools, "execute_tool") && hasTool(tools, "search_tools")
     ? "compact"
     : "full";
 }
@@ -318,11 +319,8 @@ export async function sessionStatus() {
   };
 }
 
-function resolveToolName(tools: string[], name: string): string {
-  if (tools.includes(name)) return name;
-  const underscored = name.startsWith("_") ? name : `_${name}`;
-  if (tools.includes(underscored)) return underscored;
-  return name;
+function hasTool(tools: string[], name: string): boolean {
+  return tools.includes(resolveToolName(tools, name));
 }
 
 async function callToolOn(
@@ -337,36 +335,16 @@ async function callToolOn(
     throw new Error("Select a freelancer account first.");
   }
 
-  let result;
-  if (live.mode === "compact" && toolName !== "list_accounts" && toolName !== "get_tool_help" && toolName !== "search_tools" && toolName !== "execute_tool") {
-    const action = typeof args.action === "string" ? args.action : undefined;
-    const params = { ...args };
-    delete params.action;
-    delete params.org_uid;
-    delete params.role;
-    result = await live.client.callTool({
-      name: "execute_tool",
-      arguments: {
-        tool_name: toolName.replace(/^_/, ""),
-        ...(action ? { action } : {}),
-        ...(account
-          ? { org_uid: account.orgUid, role: account.role }
-          : {}),
-        params,
-      },
-    });
-  } else {
-    const resolved = resolveToolName(live.tools, toolName);
-    result = await live.client.callTool({
-      name: resolved,
-      arguments: {
-        ...args,
-        ...(!options?.skipAccount && account
-          ? { org_uid: account.orgUid }
-          : {}),
-      },
-    });
-  }
+  const result = await live.client.callTool(
+    buildToolCall({
+      mode: live.mode,
+      tools: live.tools,
+      toolName,
+      args,
+      account: account ?? undefined,
+      skipAccount: options?.skipAccount,
+    }),
+  );
 
   const payload = parseToolResult(result);
   if (payload.isError) {
