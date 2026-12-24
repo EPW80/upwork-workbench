@@ -2,7 +2,7 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 import { Workbench, type SessionStatus } from "@/components/Workbench";
 import { ensureAccountsSafe } from "@/lib/api-session";
-import { jobRows } from "@/lib/ui-jobs";
+import { jobCursor, jobRows } from "@/lib/ui-jobs";
 import { getDashboard, searchJobs } from "@/lib/mcp/upwork";
 
 async function WorkbenchLoader({
@@ -16,6 +16,7 @@ async function WorkbenchLoader({
   const status = (await ensureAccountsSafe()) as SessionStatus;
   let dashboard: unknown = null;
   let jobs: Record<string, unknown>[] = [];
+  let nextCursor = "";
   let deskError = "";
 
   if (status.live && status.selectedAccount) {
@@ -26,6 +27,7 @@ async function WorkbenchLoader({
       ]);
       dashboard = dash.dashboard;
       jobs = jobRows(jobPayload);
+      nextCursor = jobCursor(jobPayload);
     } catch (error) {
       deskError =
         error instanceof Error ? error.message : "Could not load the desk";
@@ -39,6 +41,7 @@ async function WorkbenchLoader({
       initialStatus={status}
       initialDashboard={dashboard}
       initialJobs={jobs}
+      initialNextCursor={nextCursor}
     />
   );
 }

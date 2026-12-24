@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { extractPreview } from "../lib/mcp/parse";
+import { jobCursor } from "../lib/ui-jobs";
 
 describe("preview extraction", () => {
   it("reads a flat preview payload", () => {
@@ -68,5 +69,22 @@ describe("preview extraction", () => {
     expect(extractPreview({ finalize_url: "http://www.upwork.com/x" })).toEqual(
       {},
     );
+  });
+});
+
+describe("search cursor extraction", () => {
+  it("reads a flat cursor", () => {
+    expect(jobCursor({ jobs: [], next_cursor: "abc" })).toBe("abc");
+  });
+
+  it("reads a nested cursor", () => {
+    expect(jobCursor({ data: { pagination: { cursor: "page_2" } } })).toBe(
+      "page_2",
+    );
+  });
+
+  it("returns an empty string when no cursor exists", () => {
+    expect(jobCursor({ jobs: [] })).toBe("");
+    expect(jobCursor(null)).toBe("");
   });
 });

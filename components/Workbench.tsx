@@ -4,7 +4,7 @@ import { useMemo, useRef, useState } from "react";
 import { firstArray, isRecord, pickNumber, pickString } from "@/lib/json";
 import { extractPreview, upworkFinalizeUrl } from "@/lib/mcp/parse";
 import { UNCERTAIN_SUBMISSION_MESSAGE } from "@/lib/security/confirm-gate";
-import { jobId, jobRows, jobTitle } from "@/lib/ui-jobs";
+import { jobCursor, jobId, jobRows, jobTitle } from "@/lib/ui-jobs";
 
 export type SessionStatus = {
   connected: boolean;
@@ -164,12 +164,14 @@ export function Workbench({
   initialStatus,
   initialDashboard,
   initialJobs,
+  initialNextCursor,
 }: {
   authError?: string;
   justConnected?: boolean;
   initialStatus: SessionStatus;
   initialDashboard: unknown;
   initialJobs: Record<string, unknown>[];
+  initialNextCursor: string;
 }) {
   const [status, setStatus] = useState<SessionStatus | null>(initialStatus);
   const [view, setView] = useState<View>("jobs");
@@ -180,6 +182,7 @@ export function Workbench({
   const [jobs, setJobs] = useState<Record<string, unknown>[]>(initialJobs);
   const [savedJobs, setSavedJobs] = useState<Record<string, unknown>[]>([]);
   const [jobsLoaded, setJobsLoaded] = useState(initialJobs.length > 0);
+  const [nextCursor, setNextCursor] = useState(initialNextCursor);
   const [selectedJob, setSelectedJob] = useState<Record<
     string,
     unknown
@@ -227,6 +230,11 @@ export function Workbench({
   const jobRequest = useRef(0);
   const viewRequest = useRef(0);
   const writing = useRef(false);
+  const submittedSearch = useRef<{
+    mode: "smart_search" | "search" | "most_recent";
+    query: string;
+  }>({ mode: "smart_search", query: "" });
+
   function resetAccountState() {
     accountGeneration.current += 1;
     milestoneRequest.current += 1;
@@ -242,6 +250,8 @@ export function Workbench({
     setJobs([]);
     setSavedJobs([]);
     setJobsLoaded(false);
+    submittedSearch.current = { mode: "smart_search", query: "" };
+    setNextCursor("");
     setSelectedJob(null);
     setJobDetail(null);
     setDashboard(null);
@@ -351,6 +361,7 @@ export function Workbench({
     const generation = accountGeneration.current;
     setBusy(true);
     setError("");
+    submittedSearch.current = { mode: "smart_search", query: "" };
     try {
       const [dash, jobPayload] = await Promise.all([
         api<{ dashboard: unknown }>("/api/dashboard"),
@@ -359,6 +370,7 @@ export function Workbench({
       if (generation !== accountGeneration.current) return;
       setDashboard(dash.dashboard);
       setJobs(jobRows(jobPayload.jobs));
+      setNextCursor(jobCursor(jobPayload.jobs));
       setJobsLoaded(true);
       setView("jobs");
     } catch (err) {
@@ -432,18 +444,25 @@ export function Workbench({
 
   async function runSearch(
     mode: "smart_search" | "search" | "most_recent",
+    options?: { more?: boolean },
   ) {
     const generation = accountGeneration.current;
     const request = ++searchRequest.current;
+    const submitted = options?.more ? submittedSearch.current : { mode, query };
+    if (!options?.more) submittedSearch.current = submitted;
     setBusy(true);
     setError("");
     setNotice("");
-    setSelectedJob(null);
-    setJobDetail(null);
-    clearDraft();
+    if (!options?.more) {
+      setNextCursor("");
+      setSelectedJob(null);
+      setJobDetail(null);
+      clearDraft();
+    }
     try {
-      const params = new URLSearchParams({ mode });
-      if (query) params.set("q", query);
+      const params = new URLSearchParams({ mode: submitted.mode });
+      if (submitted.query) params.set("q", submitted.query);
+      if (options?.more && nextCursor) params.set("cursor", nextCursor);
       const payload = await api<{ jobs: unknown }>(`/api/jobs?${params}`);
       if (
         generation !== accountGeneration.current ||
@@ -452,7 +471,26 @@ export function Workbench({
         return;
       }
       const rows = jobRows(payload.jobs);
-      setJobs(rows);
+      if (options?.more) {
+        setJobs((previous) => {
+          const seen = new Set(
+            previous.map((job) => jobId(job)).filter(Boolean),
+          );
+          return [
+            ...previous,
+            ...rows.filter((job) => {
+              const id = jobId(job);
+              if (!id) return true;
+              if (seen.has(id)) return false;
+              seen.add(id);
+              return true;
+            }),
+          ];
+        });
+      } else {
+        setJobs(rows);
+      }
+      setNextCursor(jobCursor(payload.jobs));
       setJobsLoaded(true);
       setView("jobs");
     } catch (err) {
@@ -1314,6 +1352,19 @@ export function Workbench({
               </span>
             </button>
           ))}
+          {view === "jobs" && nextCursor ? (
+            <div className="row" style={{ padding: "0.75rem 1rem" }}>
+              <button
+                className="ghost"
+                disabled={busy}
+                onClick={() =>
+                  void runSearch(submittedSearch.current.mode, { more: true })
+                }
+              >
+                Load more jobs
+              </button>
+            </div>
+          ) : null}
           {view !== "jobs" && view !== "saved" && view !== "profile"
             ? workRows.map((item) => (
                 <button
