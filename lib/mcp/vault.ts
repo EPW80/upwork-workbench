@@ -1,11 +1,19 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  readFile,
+  rename,
+  writeFile,
+} from "node:fs/promises";
 import path from "node:path";
 import type {
   OAuthDiscoveryState,
   StoredOAuthClientInformation,
   StoredOAuthTokens,
 } from "@modelcontextprotocol/client";
+import { VaultError } from "@/lib/errors";
 
 export type SelectedAccount = {
   orgUid: string;
@@ -30,25 +38,80 @@ type EncryptedBlob = {
   data: string;
 };
 
-const DATA_DIR = path.join(process.cwd(), ".data");
-const KEY_PATH = path.join(DATA_DIR, "vault.key");
-const VAULT_PATH = path.join(DATA_DIR, "vault.bin");
-
-async function ensureDir(): Promise<void> {
-  await mkdir(DATA_DIR, { recursive: true });
+// WORKBENCH_DATA_DIR exists so tests can point the vault at a temp directory.
+// Normal runs use .data/ in the repo root, as before.
+function dataDir(): string {
+  return process.env.WORKBENCH_DATA_DIR || path.join(process.cwd(), ".data");
 }
 
-async function loadKey(): Promise<Buffer> {
+function keyPath(): string {
+  return path.join(dataDir(), "vault.key");
+}
+
+function vaultPath(): string {
+  return path.join(dataDir(), "vault.bin");
+}
+
+function errno(error: unknown): string | undefined {
+  return (error as NodeJS.ErrnoException | undefined)?.code;
+}
+
+async function privatePath(target: string, mode: number): Promise<void> {
+  if (process.platform === "win32") return;
+  try {
+    const info = await lstat(target);
+    if (info.isSymbolicLink())
+      throw new VaultError("The vault must use dedicated local paths.");
+    if ((info.mode & 0o7777) !== mode) await chmod(target, mode);
+  } catch (error) {
+    if (errno(error) === "ENOENT") return;
+    if (error instanceof VaultError) throw error;
+    throw new VaultError(
+      "Could not secure the local vault. Check its permissions.",
+    );
+  }
+}
+
+async function ensureDir(): Promise<void> {
+  await mkdir(dataDir(), { recursive: true, mode: 0o700 });
+  await privatePath(dataDir(), 0o700);
+}
+
+async function loadKey(create = false): Promise<Buffer> {
   await ensureDir();
   try {
-    const existing = await readFile(KEY_PATH);
+    const existing = await readFile(keyPath());
+    await privatePath(keyPath(), 0o600);
     if (existing.length === 32) return existing;
-  } catch {
-    // First run creates a local key.
+    // Never overwrite a damaged key: that would make the existing vault
+    // permanently undecryptable without telling anyone.
+    throw new VaultError(
+      "The local vault key is damaged. Move .data/ aside and sign in again.",
+    );
+  } catch (error) {
+    if (error instanceof VaultError) throw error;
+    if (errno(error) !== "ENOENT") {
+      throw new VaultError(
+        "The local vault key could not be read. Check .data/ permissions.",
+      );
+    }
   }
+
+  if (!create)
+    throw new VaultError("The key for the existing local vault is missing.");
   const key = randomBytes(32);
-  await writeFile(KEY_PATH, key, { mode: 0o600 });
-  return key;
+  try {
+    await writeFile(keyPath(), key, { mode: 0o600, flag: "wx" });
+    await privatePath(keyPath(), 0o600);
+    return key;
+  } catch (error) {
+    // Another request created the key first; use theirs.
+    if (errno(error) === "EEXIST") {
+      const created = await readFile(keyPath());
+      if (created.length === 32) return created;
+    }
+    throw new VaultError("The local vault key could not be created.");
+  }
 }
 
 function encrypt(key: Buffer, plaintext: string): EncryptedBlob {
@@ -79,31 +142,70 @@ function decrypt(key: Buffer, blob: EncryptedBlob): string {
 }
 
 export async function readVault(): Promise<VaultData> {
+  let raw: string;
+  await privatePath(dataDir(), 0o700);
+  await privatePath(vaultPath(), 0o600);
+  await privatePath(keyPath(), 0o600);
   try {
-    const key = await loadKey();
-    const raw = await readFile(VAULT_PATH, "utf8");
+    raw = await readFile(vaultPath(), "utf8");
+  } catch (error) {
+    // No vault yet is a normal signed-out state.
+    if (errno(error) === "ENOENT") return { clients: {} };
+    throw new VaultError(
+      "The local vault could not be read. Check .data/ permissions.",
+    );
+  }
+
+  const key = await loadKey();
+  try {
     const blob = JSON.parse(raw) as EncryptedBlob;
     return JSON.parse(decrypt(key, blob)) as VaultData;
   } catch {
-    return { clients: {} };
+    throw new VaultError(
+      "The local vault is damaged. Move .data/ aside and sign in again.",
+    );
   }
 }
 
 export async function writeVault(data: VaultData): Promise<void> {
-  const key = await loadKey();
+  const key = await loadKey(true);
   const blob = encrypt(key, JSON.stringify(data));
-  await writeFile(VAULT_PATH, JSON.stringify(blob), { mode: 0o600 });
+  const target = vaultPath();
+  const temporary = `${target}.${process.pid}.${Date.now()}.tmp`;
+  await writeFile(temporary, JSON.stringify(blob), { mode: 0o600 });
+  // Rename is atomic on the same filesystem, so a crash cannot leave a
+  // half-written vault behind.
+  await rename(temporary, target);
+  await privatePath(target, 0o600);
+}
+
+const globalVault = globalThis as typeof globalThis & {
+  __upworkWorkbenchVaultQueue?: Promise<unknown>;
+};
+
+function enqueue<T>(work: () => Promise<T>): Promise<T> {
+  const previous = globalVault.__upworkWorkbenchVaultQueue ?? Promise.resolve();
+  const next = previous.then(work, work);
+  globalVault.__upworkWorkbenchVaultQueue = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
 }
 
 export async function updateVault(
   mutator: (current: VaultData) => VaultData | void,
 ): Promise<VaultData> {
-  const current = await readVault();
-  const next = mutator(current) ?? current;
-  await writeVault(next);
-  return next;
+  // Serialize read-modify-write cycles so token refreshes and OAuth state
+  // updates cannot overwrite each other.
+  return enqueue(async () => {
+    const current = await readVault();
+    const next = mutator(current) ?? current;
+    await writeVault(next);
+    return next;
+  });
 }
 
 export async function clearVaultSecrets(): Promise<void> {
-  await writeVault({ clients: {} });
+  await enqueue(() => writeVault({ clients: {} }));
 }
