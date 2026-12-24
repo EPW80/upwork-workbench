@@ -11,6 +11,8 @@ import { createOAuthState } from "@/lib/security/oauth-state";
 import { readVault, updateVault } from "@/lib/mcp/vault";
 
 export class WorkbenchOAuthProvider implements OAuthClientProvider {
+  constructor(private readonly assertActive: () => void = () => {}) {}
+
   authorizationUrl?: URL;
   lastState?: string;
 
@@ -35,6 +37,7 @@ export class WorkbenchOAuthProvider implements OAuthClientProvider {
     const value = createOAuthState();
     this.lastState = value;
     await updateVault((vault) => {
+      this.assertActive();
       vault.oauthState = value;
     });
     return value;
@@ -60,6 +63,7 @@ export class WorkbenchOAuthProvider implements OAuthClientProvider {
   ): Promise<void> {
     const issuer = ctx?.issuer ?? clientInformation.issuer ?? "default";
     await updateVault((vault) => {
+      this.assertActive();
       vault.clients[issuer] = clientInformation;
     });
   }
@@ -81,6 +85,7 @@ export class WorkbenchOAuthProvider implements OAuthClientProvider {
     ctx?: OAuthClientInformationContext,
   ): Promise<void> {
     await updateVault((vault) => {
+      this.assertActive();
       vault.tokens = tokens;
       if (ctx?.issuer) vault.lastIssuer = ctx.issuer;
     });
@@ -92,6 +97,7 @@ export class WorkbenchOAuthProvider implements OAuthClientProvider {
 
   async saveCodeVerifier(codeVerifier: string): Promise<void> {
     await updateVault((vault) => {
+      this.assertActive();
       vault.codeVerifier = codeVerifier;
     });
   }
@@ -106,6 +112,7 @@ export class WorkbenchOAuthProvider implements OAuthClientProvider {
 
   async saveDiscoveryState(state: OAuthDiscoveryState): Promise<void> {
     await updateVault((vault) => {
+      this.assertActive();
       vault.discovery = state;
     });
   }
@@ -119,6 +126,7 @@ export class WorkbenchOAuthProvider implements OAuthClientProvider {
     scope: "all" | "client" | "tokens" | "verifier" | "discovery",
   ): Promise<void> {
     await updateVault((vault) => {
+      this.assertActive();
       if (scope === "all" || scope === "tokens") vault.tokens = undefined;
       if (scope === "all" || scope === "client") vault.clients = {};
       if (scope === "all" || scope === "verifier") vault.codeVerifier = undefined;

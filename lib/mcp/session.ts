@@ -4,17 +4,68 @@ import {
   StreamableHTTPClientTransport,
   UnauthorizedError,
 } from "@modelcontextprotocol/client";
-import { APP_NAME, APP_VERSION, UPWORK_MCP_URL } from "@/lib/config";
+import {
+  APP_NAME,
+  APP_VERSION,
+  UPSTREAM_TIMEOUT_MS,
+  UPWORK_MCP_URL,
+} from "@/lib/config";
+import {
+  AuthError,
+  DeliveryUncertainError,
+  RateLimitError,
+  UpstreamError,
+  ValidationError,
+  VaultError,
+} from "@/lib/errors";
 import { cacheClear } from "@/lib/mcp/cache";
 import {
   storedOAuthState,
   WorkbenchOAuthProvider,
 } from "@/lib/mcp/oauth-provider";
 import { buildToolCall, resolveToolName } from "@/lib/mcp/envelope";
-import { parseAccounts, parseToolResult, type ToolPayload, type UpworkAccount } from "@/lib/mcp/parse";
-import { clearVaultSecrets, readVault, updateVault } from "@/lib/mcp/vault";
-import { PreviewLedger } from "@/lib/security/confirm-gate";
+import {
+  parseAccounts,
+  parseToolResult,
+  type ToolPayload,
+  type UpworkAccount,
+} from "@/lib/mcp/parse";
+import {
+  clearVaultSecrets,
+  readVault,
+  updateVault,
+  type VaultData,
+} from "@/lib/mcp/vault";
+import {
+  AccountMismatchError,
+  PreviewLedger,
+  type PendingPreview,
+} from "@/lib/security/confirm-gate";
 import { assertOAuthState } from "@/lib/security/oauth-state";
+
+// Reads that are safe to retry once after the MCP session is reset.
+const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
+  "get_freelancer_dashboard",
+  "find_jobs",
+  "find_saved_jobs",
+  "get_profile",
+  "get_agency",
+  "get_freelancer_financials",
+  "list_freelancer_proposals",
+  "list_offers",
+  "list_contracts",
+  "list_milestones",
+  "get_messages",
+  "list_accounts",
+]);
+
+const AUTH_ERROR_CODES: ReadonlySet<string> = new Set([
+  "unauthorized",
+  "unauthenticated",
+  "token_expired",
+  "invalid_token",
+  "auth_required",
+]);
 
 export type ToolMode = "full" | "compact";
 
@@ -38,7 +89,8 @@ const globalState = globalThis as typeof globalThis & {
     live: LiveSession | null;
     pending: PendingAuth | null;
     connecting: Promise<LiveSession> | null;
-    previews: PreviewLedger;
+    previews: Map<string, PendingPreview>;
+    generation: number;
   };
 };
 
@@ -48,14 +100,16 @@ function state() {
       live: null,
       pending: null,
       connecting: null,
-      previews: new PreviewLedger(),
+      previews: new Map(),
+      generation: 0,
     };
   }
   return globalState.__upworkWorkbench;
 }
 
 export function previewLedger(): PreviewLedger {
-  return state().previews;
+  // Share data across Next bundles, but throw the calling route's error classes.
+  return new PreviewLedger(state().previews);
 }
 
 function createClient(): Client {
@@ -81,8 +135,31 @@ async function closeQuietly(target?: { close: () => Promise<void> } | null) {
 }
 
 async function listToolNames(client: Client): Promise<string[]> {
-  const { tools } = await client.listTools();
+  const { tools } = await client.listTools(undefined, {
+    timeout: UPSTREAM_TIMEOUT_MS,
+  });
   return tools.map((tool) => tool.name);
+}
+
+function connectClient(
+  client: Client,
+  transport: StreamableHTTPClientTransport,
+) {
+  return client.connect(transport, {
+    timeout: UPSTREAM_TIMEOUT_MS,
+    signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+  });
+}
+
+function connectionFailure(error: unknown) {
+  if (error instanceof UnauthorizedError) return new AuthError();
+  return isRetryableTransportFailure(error) ? transportFailure(error) : error;
+}
+
+function assertActiveConnection(generation: number): void {
+  if (state().generation !== generation) {
+    throw new AuthError("The Upwork connection was cancelled. Sign in again.");
+  }
 }
 
 function detectMode(tools: string[]): ToolMode {
@@ -111,16 +188,21 @@ async function maybeEnableCompactMode(
 
   for (const args of attempts) {
     try {
-      const result = await client.callTool({
-        name: "set_tool_mode",
-        arguments: args,
-      });
+      const result = await client.callTool(
+        {
+          name: "set_tool_mode",
+          arguments: args,
+        },
+        { timeout: UPSTREAM_TIMEOUT_MS },
+      );
       if (result.isError) continue;
       const refreshed = await listToolNames(client);
       if (detectMode(refreshed) === "compact") {
         return { tools: refreshed, mode: "compact" };
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof UnauthorizedError || isTimeoutError(error))
+        throw error;
       // Try the next documented mode name.
     }
   }
@@ -128,37 +210,78 @@ async function maybeEnableCompactMode(
   return { tools, mode: "full" };
 }
 
-async function connectWithTokens(): Promise<LiveSession> {
-  const provider = new WorkbenchOAuthProvider();
+async function connectWithTokens(generation: number): Promise<LiveSession> {
+  const provider = new WorkbenchOAuthProvider(() =>
+    assertActiveConnection(generation),
+  );
   const client = createClient();
   const transport = createTransport(provider);
-  await client.connect(transport);
-  const listed = await listToolNames(client);
-  const compacted = await maybeEnableCompactMode(client, listed);
-  const live: LiveSession = {
-    client,
-    transport,
-    provider,
-    tools: compacted.tools,
-    mode: compacted.mode,
-    accounts: [],
-  };
-  state().live = live;
-  live.accounts = await loadAccounts(live);
-  const vault = await readVault();
-  if (!vault.selectedAccount) {
-    const talent = live.accounts.filter(
-      (account) => account.role === "TALENT" || account.role === "FL_AGENCY",
-    );
-    if (talent.length === 1) {
-      await selectAccount(talent[0].orgUid);
-    }
+  try {
+    await connectClient(client, transport);
+    assertActiveConnection(generation);
+  } catch (error) {
+    await closeQuietly(transport);
+    throw error;
   }
-  return live;
+  return activateLive(client, transport, provider, generation);
+}
+
+// Shared by the reconnect path and the post-callback path. Only publishes the
+// session to global state once accounts load, so a half-open session never
+// poisons later requests.
+async function activateLive(
+  client: Client,
+  transport: StreamableHTTPClientTransport,
+  provider: WorkbenchOAuthProvider,
+  generation: number,
+): Promise<LiveSession> {
+  try {
+    const listed = await listToolNames(client);
+    const compacted = await maybeEnableCompactMode(client, listed);
+    const live: LiveSession = {
+      client,
+      transport,
+      provider,
+      tools: compacted.tools,
+      mode: compacted.mode,
+      accounts: [],
+    };
+    live.accounts = await loadAccounts(live);
+    assertActiveConnection(generation);
+    await autoSelectSingleAccount(live, generation);
+    assertActiveConnection(generation);
+    state().live = live;
+    return live;
+  } catch (error) {
+    await closeQuietly(transport);
+    throw connectionFailure(error);
+  }
+}
+
+async function autoSelectSingleAccount(live: LiveSession, generation: number) {
+  const vault = await readVault();
+  const talent = live.accounts.filter(
+    (account) => account.role === "TALENT" || account.role === "FL_AGENCY",
+  );
+  if (
+    talent.some((account) => account.orgUid === vault.selectedAccount?.orgUid)
+  )
+    return;
+  if (vault.selectedAccount || talent.length === 1) {
+    await storeSelection(
+      talent.length === 1 ? talent[0] : undefined,
+      generation,
+    );
+  }
 }
 
 async function loadAccounts(live: LiveSession): Promise<UpworkAccount[]> {
-  const payload = await callToolOn(live, "list_accounts", {}, { skipAccount: true });
+  const payload = await callToolOn(
+    live,
+    "list_accounts",
+    {},
+    { skipAccount: true },
+  );
   return parseAccounts(payload.data);
 }
 
@@ -167,22 +290,31 @@ export async function getLiveSession(): Promise<LiveSession> {
   if (current.live) return current.live;
   if (current.connecting) return current.connecting;
 
-  const vault = await readVault();
-  if (!vault.tokens) {
-    throw new Error("Sign in to Upwork to continue.");
+  // Publish before the first await so simultaneous requests share startup.
+  const generation = current.generation;
+  const connecting = (async () => {
+    const vault = await readVault();
+    assertActiveConnection(generation);
+    if (!vault.tokens) throw new AuthError();
+    try {
+      return await connectWithTokens(generation);
+    } catch (error) {
+      throw connectionFailure(error);
+    }
+  })();
+  current.connecting = connecting;
+  try {
+    return await connecting;
+  } finally {
+    if (current.connecting === connecting) current.connecting = null;
   }
-
-  current.connecting = connectWithTokens().finally(() => {
-    current.connecting = null;
-  });
-  return current.connecting;
 }
 
 export async function startOAuth(): Promise<
-  | { connected: true }
-  | { connected: false; authorizationUrl: string }
+  { connected: true } | { connected: false; authorizationUrl: string }
 > {
   const current = state();
+  const generation = current.generation;
   if (current.live) return { connected: true };
 
   const vault = await readVault();
@@ -190,35 +322,37 @@ export async function startOAuth(): Promise<
     try {
       await getLiveSession();
       return { connected: true };
-    } catch {
-      await disconnect(false);
+    } catch (error) {
+      if (!(error instanceof AuthError)) throw error;
+      assertActiveConnection(generation);
+      await resetLiveSession();
     }
   }
 
   await closeQuietly(current.pending?.transport);
-  const provider = new WorkbenchOAuthProvider();
+  assertActiveConnection(generation);
+  const provider = new WorkbenchOAuthProvider(() =>
+    assertActiveConnection(generation),
+  );
   const client = createClient();
   const transport = createTransport(provider);
 
   try {
-    await client.connect(transport);
-    current.live = {
-      client,
-      transport,
-      provider,
-      tools: await listToolNames(client),
-      mode: "full",
-      accounts: [],
-    };
+    await connectClient(client, transport);
+    assertActiveConnection(generation);
+    await activateLive(client, transport, provider, generation);
     return { connected: true };
   } catch (error) {
-    if (!(error instanceof UnauthorizedError)) {
+    if (
+      !(error instanceof UnauthorizedError) ||
+      current.generation !== generation
+    ) {
       await closeQuietly(transport);
-      throw error;
+      throw connectionFailure(error);
     }
     if (!provider.authorizationUrl) {
       await closeQuietly(transport);
-      throw new Error("Upwork did not return an authorization URL.");
+      throw new AuthError("Upwork did not return an authorization URL.");
     }
     current.pending = { client, transport, provider };
     return {
@@ -230,6 +364,7 @@ export async function startOAuth(): Promise<
 
 export async function finishOAuth(params: URLSearchParams): Promise<void> {
   const current = state();
+  const generation = current.generation;
   const pending = current.pending;
   if (!pending) {
     throw new Error("No Upwork sign-in is in progress. Start connect again.");
@@ -257,44 +392,94 @@ export async function finishOAuth(params: URLSearchParams): Promise<void> {
 
   await closeQuietly(pending.transport);
   current.pending = null;
-  await connectWithTokens();
+  assertActiveConnection(generation);
+  await getLiveSession();
 }
 
 export async function disconnect(clearSecrets = true): Promise<void> {
   const current = state();
-  await closeQuietly(current.live?.transport);
-  await closeQuietly(current.pending?.transport);
+  const liveTransport = current.live?.transport;
+  const pendingTransport = current.pending?.transport;
+  current.generation += 1;
   current.live = null;
   current.pending = null;
-  current.previews.clear();
+  current.connecting = null;
+  current.previews = new Map();
   cacheClear();
-  if (clearSecrets) {
-    await clearVaultSecrets();
-  }
+  await Promise.all([
+    closeQuietly(liveTransport),
+    closeQuietly(pendingTransport),
+    clearSecrets ? clearVaultSecrets() : undefined,
+  ]);
 }
 
-export async function selectAccount(orgUid: string): Promise<UpworkAccount> {
-  const live = await getLiveSession();
-  const account = live.accounts.find((item) => item.orgUid === orgUid);
-  if (!account) {
-    throw new Error("That Upwork account is not available on this login.");
-  }
-  if (account.role !== "TALENT" && account.role !== "FL_AGENCY") {
-    throw new Error("This workbench is for freelancer and agency accounts.");
-  }
+// Drops a broken in-memory session and its cached reads so the next call
+// reconnects (and re-authenticates) instead of reusing a dead transport.
+async function resetLiveSession(
+  onlyIf?: LiveSession,
+  clearPreviews = false,
+): Promise<void> {
+  const current = state();
+  if (onlyIf && current.live !== onlyIf) return;
+  const live = current.live;
+  current.live = null;
+  // Recoverable transport resets retain account-bound previews. Only auth,
+  // disconnect, or an explicit account switch may clear human approvals.
+  if (clearPreviews) current.previews = new Map();
+  cacheClear();
+  await closeQuietly(live?.transport);
+}
+
+async function storeSelection(
+  account: UpworkAccount | undefined,
+  generation: number,
+) {
+  let changed = false;
   await updateVault((vault) => {
-    vault.selectedAccount = {
+    assertActiveConnection(generation);
+    changed = vault.selectedAccount?.orgUid !== account?.orgUid;
+    vault.selectedAccount = account && {
       orgUid: account.orgUid,
       role: account.role,
       name: account.name,
       roleLabel: account.roleLabel,
     };
   });
+  if (changed) {
+    cacheClear();
+    state().previews = new Map();
+  }
+}
+
+export async function selectAccount(orgUid: string): Promise<UpworkAccount> {
+  const generation = state().generation;
+  const live = await getLiveSession();
+  const account = live.accounts.find((item) => item.orgUid === orgUid);
+  if (!account) {
+    throw new ValidationError(
+      "That Upwork account is not available on this login.",
+    );
+  }
+  if (account.role !== "TALENT" && account.role !== "FL_AGENCY") {
+    throw new ValidationError(
+      "This workbench is for freelancer and agency accounts.",
+    );
+  }
+  await storeSelection(account, generation);
   return account;
 }
 
 export async function sessionStatus() {
-  const vault = await readVault();
+  let vault: VaultData = { clients: {} };
+  let vaultError: string | undefined;
+  try {
+    vault = await readVault();
+  } catch (error) {
+    vaultError =
+      error instanceof Error
+        ? error.message
+        : "The local Upwork vault could not be read.";
+  }
   const live = state().live;
   return {
     connected: Boolean(live || vault.tokens),
@@ -316,6 +501,7 @@ export async function sessionStatus() {
           orgUid: vault.selectedAccount.orgUid,
         }
       : null,
+    ...(vaultError ? { error: vaultError } : {}),
   };
 }
 
@@ -323,39 +509,118 @@ function hasTool(tools: string[], name: string): boolean {
   return tools.includes(resolveToolName(tools, name));
 }
 
+function isTimeoutError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const code = (error as { code?: string }).code;
+  return (
+    code === "RequestTimeout" ||
+    error.name === "TimeoutError" ||
+    error.name === "AbortError" ||
+    /timed out|timeout/i.test(error.message)
+  );
+}
+
+// Anything that reaches the retry check is either typed (already handled) or
+// came from the transport/protocol itself, which means the session is suspect.
+function isRetryableTransportFailure(error: unknown): boolean {
+  return !(
+    error instanceof AuthError ||
+    error instanceof AccountMismatchError ||
+    error instanceof RateLimitError ||
+    error instanceof UpstreamError ||
+    error instanceof ValidationError ||
+    error instanceof VaultError
+  );
+}
+
+function transportFailure(error: unknown): UpstreamError {
+  if (isTimeoutError(error)) {
+    return new UpstreamError("Upwork did not answer in time. Try again.");
+  }
+  const detail =
+    error instanceof Error && error.message
+      ? error.message
+      : "Upwork MCP call failed.";
+  return new UpstreamError(detail);
+}
+
+function looksLikeAuthFailure(payload: ToolPayload): boolean {
+  const code = (payload.errorCode ?? "").toLowerCase();
+  if (AUTH_ERROR_CODES.has(code)) return true;
+  return /\bsign in\b|\bunauthori[sz]ed\b|token (?:has )?expired|not authenticated/i.test(
+    payload.text,
+  );
+}
+
 async function callToolOn(
   live: LiveSession,
   toolName: string,
   args: Record<string, unknown>,
-  options?: { skipAccount?: boolean },
+  options?: { skipAccount?: boolean; accountId?: string },
 ): Promise<ToolPayload> {
   const vault = await readVault();
   const account = vault.selectedAccount;
+  if (!options?.skipAccount && state().live !== live) {
+    throw new UpstreamError(
+      "The Upwork session changed before dispatch. Please try again.",
+    );
+  }
   if (!options?.skipAccount && !account) {
-    throw new Error("Select a freelancer account first.");
+    throw new ValidationError("Select a freelancer account first.");
+  }
+  if (options?.accountId && options.accountId !== account?.orgUid) {
+    throw new AccountMismatchError();
   }
 
-  const result = await live.client.callTool(
-    buildToolCall({
-      mode: live.mode,
-      tools: live.tools,
-      toolName,
-      args,
-      account: account ?? undefined,
-      skipAccount: options?.skipAccount,
-    }),
-  );
+  let result;
+  try {
+    result = await live.client.callTool(
+      buildToolCall({
+        mode: live.mode,
+        tools: live.tools,
+        toolName,
+        args,
+        account: account ?? undefined,
+        skipAccount: options?.skipAccount,
+      }),
+      { timeout: UPSTREAM_TIMEOUT_MS },
+    );
+  } catch (error) {
+    if (error instanceof UnauthorizedError) {
+      throw new AuthError("Sign in to Upwork to continue.");
+    }
+    throw error;
+  }
 
   const payload = parseToolResult(result);
   if (payload.isError) {
     const detail =
       payload.text ||
-      (typeof payload.data === "object" ? JSON.stringify(payload.data) : "Tool failed");
+      (typeof payload.data === "object"
+        ? JSON.stringify(payload.data)
+        : "Tool failed");
     const trace = payload.traceId ? ` Trace ID: ${payload.traceId}.` : "";
-    const retry = payload.retryAfterSeconds
-      ? ` Retry after ${payload.retryAfterSeconds}s.`
-      : "";
-    throw new Error(`${detail}${trace}${retry}`);
+    if (looksLikeAuthFailure(payload)) {
+      throw new AuthError(`${detail}${trace}`);
+    }
+    const rateLimited =
+      ["rate_limited", "rate_limit", "too_many_requests", "throttled"].includes(
+        (payload.errorCode ?? "").toLowerCase(),
+      ) ||
+      (Number.isFinite(payload.retryAfterSeconds) &&
+        (payload.retryAfterSeconds ?? 0) > 0);
+    if (rateLimited) {
+      const retryAfterSeconds =
+        Number.isFinite(payload.retryAfterSeconds) &&
+        (payload.retryAfterSeconds ?? 0) > 0
+          ? payload.retryAfterSeconds
+          : undefined;
+      throw new RateLimitError(
+        `${detail}${trace}${retryAfterSeconds ? ` Retry after ${retryAfterSeconds}s.` : ""}`,
+        retryAfterSeconds,
+      );
+    }
+    throw new UpstreamError(`${detail}${trace}`);
   }
   return payload;
 }
@@ -363,14 +628,56 @@ async function callToolOn(
 export async function callUpwork(
   toolName: string,
   args: Record<string, unknown> = {},
-  options?: { skipAccount?: boolean },
+  options?: { skipAccount?: boolean; accountId?: string },
 ): Promise<ToolPayload> {
   const live = await getLiveSession();
-  return callToolOn(live, toolName, args, options);
+  try {
+    return await callToolOn(live, toolName, args, options);
+  } catch (error) {
+    if (error instanceof AuthError) {
+      await resetLiveSession(live, true);
+      throw error;
+    }
+    if (!isRetryableTransportFailure(error)) throw error;
+
+    // Transport or protocol failure: the cached session is suspect, so drop it.
+    await resetLiveSession(live);
+
+    // Never replay a write automatically; only reads get one fresh attempt.
+    if (!READ_ONLY_TOOLS.has(toolName)) {
+      const verificationUrl =
+        toolName === "confirm_preview" && args.type === "proposal"
+          ? "https://www.upwork.com/nx/proposals/"
+          : toolName === "send_message"
+            ? "https://www.upwork.com/messages/"
+            : toolName.includes("offer") || toolName.includes("milestone")
+              ? "https://www.upwork.com/nx/wm/workroom/"
+              : "https://www.upwork.com/";
+      throw new DeliveryUncertainError(verificationUrl);
+    }
+
+    const fresh = await getLiveSession();
+    try {
+      return await callToolOn(fresh, toolName, args, options);
+    } catch (retryError) {
+      if (retryError instanceof AuthError) {
+        await resetLiveSession(fresh, true);
+        throw retryError;
+      }
+      if (!isRetryableTransportFailure(retryError)) {
+        throw retryError;
+      }
+      await resetLiveSession(fresh);
+      throw transportFailure(retryError);
+    }
+  }
 }
 
 export async function refreshAccounts(): Promise<UpworkAccount[]> {
-  const live = await getLiveSession();
-  live.accounts = await loadAccounts(live);
-  return live.accounts;
+  if (!state().live) return (await getLiveSession()).accounts;
+  const payload = await callUpwork("list_accounts", {}, { skipAccount: true });
+  const accounts = parseAccounts(payload.data);
+  const live = state().live;
+  if (live) live.accounts = accounts;
+  return accounts;
 }
