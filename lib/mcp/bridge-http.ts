@@ -7,5 +7,13 @@ const handler = createMcpHandler(() => createWorkbenchServer());
 export async function handleWorkbenchMcp(request: Request): Promise<Response> {
   const denied = loopbackRejection(request);
   if (denied) return denied;
-  return handler.fetch(request);
+  const response = await handler.fetch(request);
+  const headers = new Headers(response.headers);
+  headers.set("Cache-Control", "no-store, no-transform");
+  // Copy the original body/status/headers so streaming and no-transform remain intact.
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
 }
