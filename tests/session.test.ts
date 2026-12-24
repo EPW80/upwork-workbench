@@ -71,8 +71,10 @@ import {
   callUpwork,
   disconnect,
   getLiveSession,
+  previewLedger,
   sessionStatus,
 } from "../lib/mcp/session";
+import { confirmPendingPreview, previewProposal } from "../lib/mcp/upwork";
 import { updateVault } from "../lib/mcp/vault";
 
 let dir = "";
@@ -287,5 +289,139 @@ describe("session recovery", () => {
     await expect(connecting).rejects.toBeInstanceOf(AuthError);
     expect((await sessionStatus()).live).toBe(false);
     mcp.connectHook = undefined;
+  });
+});
+
+describe("real session and preview integration", () => {
+  async function createPreview() {
+    // Restore the account bootstrap behavior for this call while returning a
+    // normal proposal preview for manage_proposals.
+    mcp.callTool.mockImplementation(async (params: { name: string }) => {
+      if (params.name.endsWith("list_accounts")) return accountsResult();
+      return dataResult({ preview_id: "preview_1", type: "proposal" });
+    });
+    await previewProposal({
+      accountId: "org_a",
+      jobId: "job_1",
+      coverLetter: "letter",
+      chargedAmount: 25,
+      confirmed: true,
+    });
+  }
+
+  it("allows exactly one dispatch for simultaneous confirmations", async () => {
+    await createPreview();
+    let release!: () => void;
+    const waiting = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let confirms = 0;
+    mcp.callTool.mockImplementation(async (params: { name: string }) => {
+      if (params.name.endsWith("list_accounts")) return accountsResult();
+      confirms += 1;
+      await waiting;
+      return dataResult({ submitted: true });
+    });
+    const input = {
+      previewId: "preview_1",
+      type: "proposal",
+      confirmed: true,
+      accountId: "org_a",
+    };
+    const results = Promise.allSettled([
+      confirmPendingPreview(input),
+      confirmPendingPreview(input),
+    ]);
+    await vi.waitFor(() => expect(confirms).toBe(1));
+    release();
+    const settled = await results;
+    expect(settled).toContainEqual({
+      status: "fulfilled",
+      value: { submitted: true },
+    });
+    expect(settled).toContainEqual({
+      status: "rejected",
+      reason: expect.objectContaining({
+        name: "PreviewMismatchError",
+      }),
+    });
+    expect(confirms).toBe(1);
+    expect(previewLedger().peek("preview_1")?.state).toBe("confirmed");
+  });
+
+  it("retains a pending preview when reconnect fails before dispatch", async () => {
+    await createPreview();
+    mcp.callTool.mockRejectedValue(new Error("transport closed"));
+    mcp.connectHook = async () => {
+      throw new Error("offline");
+    };
+    await expect(callUpwork("find_jobs")).rejects.toBeInstanceOf(UpstreamError);
+    mcp.callTool.mockClear();
+    await expect(
+      confirmPendingPreview({
+        previewId: "preview_1",
+        type: "proposal",
+        confirmed: true,
+        accountId: "org_a",
+      }),
+    ).rejects.toThrow("offline");
+    expect(mcp.callTool).not.toHaveBeenCalled();
+    expect(previewLedger().peek("preview_1")?.state).toBe("pending");
+  });
+
+  it("permits a manual retry after a definitive rejection", async () => {
+    await createPreview();
+    let confirms = 0;
+    mcp.callTool.mockImplementation(async (params: { name: string }) => {
+      if (params.name.endsWith("list_accounts")) return accountsResult();
+      confirms += 1;
+      return confirms === 1
+        ? {
+            isError: true,
+            content: [
+              {
+                type: "text" as const,
+                text: JSON.stringify({ error: "rejected" }),
+              },
+            ],
+          }
+        : dataResult({ submitted: true });
+    });
+    const input = {
+      previewId: "preview_1",
+      type: "proposal",
+      confirmed: true,
+      accountId: "org_a",
+    };
+    await expect(confirmPendingPreview(input)).rejects.toThrow("rejected");
+    expect(previewLedger().peek("preview_1")?.state).toBe("pending");
+    await expect(confirmPendingPreview(input)).resolves.toEqual({
+      submitted: true,
+    });
+    expect(confirms).toBe(2);
+  });
+
+  it("blocks reconfirmation after dispatched transport uncertainty", async () => {
+    await createPreview();
+    let confirms = 0;
+    mcp.callTool.mockImplementation(async (params: { name: string }) => {
+      if (params.name.endsWith("list_accounts")) return accountsResult();
+      confirms += 1;
+      throw new Error("socket reset");
+    });
+    const input = {
+      previewId: "preview_1",
+      type: "proposal",
+      confirmed: true,
+      accountId: "org_a",
+    };
+    await expect(confirmPendingPreview(input)).rejects.toThrow(
+      "did not confirm whether",
+    );
+    expect(previewLedger().peek("preview_1")?.state).toBe("unknown");
+    await expect(confirmPendingPreview(input)).rejects.toThrow(
+      "did not confirm whether",
+    );
+    expect(confirms).toBe(1);
   });
 });

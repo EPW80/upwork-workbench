@@ -23,12 +23,19 @@ export class PreviewMismatchError extends Error {
   }
 }
 
+export type PreviewState = "pending" | "confirming" | "confirmed" | "unknown";
+
 export type PendingPreview = {
   previewId: string;
   type: string;
+  accountId: string;
   createdAt: number;
-  summary: unknown;
+  target: string;
+  verified?: boolean;
+  state: PreviewState;
 };
+
+export type PreviewInput = Omit<PendingPreview, "state" | "verified">;
 
 export const UNCERTAIN_SUBMISSION_MESSAGE =
   "Upwork did not confirm whether this action completed. Check your Upwork account before attempting another submission.";
@@ -47,27 +54,88 @@ export function requireConfirmation(confirmed: unknown): void {
 }
 
 export class PreviewLedger {
-  constructor(private readonly pending = new Map<string, PendingPreview>()) {}
+  constructor(private readonly entries = new Map<string, PendingPreview>()) {}
 
-  remember(preview: PendingPreview): void {
-    this.pending.set(preview.previewId, preview);
-  }
-
-  peek(previewId: string): PendingPreview | undefined {
-    return this.pending.get(previewId);
-  }
-
-  consume(previewId: string, type: string, confirmed: unknown): PendingPreview {
-    requireConfirmation(confirmed);
-    const preview = this.pending.get(previewId);
-    if (!preview || preview.type !== type) {
-      throw new PreviewMismatchError();
+  remember(input: PreviewInput): PendingPreview {
+    if (this.entries.has(input.previewId)) {
+      throw new PreviewMismatchError(
+        "Upwork returned an already registered preview.",
+      );
     }
-    this.pending.delete(previewId);
+    // Only the latest draft of an action may be confirmed.
+    for (const [id, entry] of this.entries) {
+      if (
+        entry.accountId === input.accountId &&
+        entry.target === input.target
+      ) {
+        if (entry.state === "unknown" && !entry.verified)
+          throw new VerificationRequiredError();
+        if (entry.state === "confirming") throw new PreviewMismatchError();
+        if (entry.state === "pending") this.entries.delete(id);
+      }
+    }
+    const preview: PendingPreview = { ...input, state: "pending" };
+    this.entries.set(preview.previewId, preview);
     return preview;
   }
 
+  peek(previewId: string): PendingPreview | undefined {
+    return this.entries.get(previewId);
+  }
+
+  reserve(
+    previewId: string,
+    type: string,
+    accountId: string,
+    confirmed: unknown,
+  ): PendingPreview {
+    requireConfirmation(confirmed);
+    const preview = this.entries.get(previewId);
+    if (
+      !preview ||
+      preview.type !== type ||
+      preview.accountId !== accountId ||
+      preview.state !== "pending"
+    ) {
+      if (preview?.state === "unknown" && preview.accountId === accountId) {
+        throw new VerificationRequiredError();
+      }
+      throw new PreviewMismatchError(
+        "The preview is absent, belongs to another account, or is already being confirmed.",
+      );
+    }
+    preview.state = "confirming";
+    return { ...preview };
+  }
+
+  restorePending(previewId: string): void {
+    const preview = this.entries.get(previewId);
+    if (preview?.state === "confirming") preview.state = "pending";
+  }
+
+  markConfirmed(previewId: string): void {
+    const preview = this.entries.get(previewId);
+    if (preview?.state === "confirming") preview.state = "confirmed";
+  }
+
+  markUnknown(previewId: string): void {
+    const preview = this.entries.get(previewId);
+    if (preview?.state === "confirming") preview.state = "unknown";
+  }
+
+  checkReplacement(accountId: string, target: string, verified: unknown): void {
+    for (const entry of this.entries.values()) {
+      if (entry.accountId !== accountId || entry.target !== target) continue;
+      if (entry.state === "confirming")
+        throw new PreviewMismatchError("Confirmation in progress.");
+      if (entry.state !== "unknown" || entry.verified) continue;
+      if (verified !== true) throw new VerificationRequiredError();
+      // Keep the old ID blocked, even if Upwork returns it for a replacement.
+      entry.verified = true;
+    }
+  }
+
   clear(): void {
-    this.pending.clear();
+    this.entries.clear();
   }
 }
