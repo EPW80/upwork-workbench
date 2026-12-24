@@ -1,4 +1,5 @@
-import { jsonError, jsonOk, readJson } from "@/lib/http";
+import { jsonError, jsonOk } from "@/lib/http";
+import { proposalSchema, validatedJson } from "@/lib/validation";
 import {
   confirmPendingPreview,
   listProposals,
@@ -19,42 +20,11 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const body = await readJson<{
-      intent?: "preview" | "confirm";
-      jobId?: string;
-      coverLetter?: string;
-      chargedAmount?: number;
-      screeningAnswers?: unknown;
-      previewId?: string;
-      type?: string;
-      confirmed?: boolean;
-    }>(request);
-
+    const body = await validatedJson(request, proposalSchema);
     if (body.intent === "confirm") {
-      if (!body.previewId || !body.type) {
-        throw new Error("Missing preview confirmation details.");
-      }
-      return jsonOk({
-        result: await confirmPendingPreview({
-          previewId: body.previewId,
-          type: body.type,
-          confirmed: body.confirmed,
-        }),
-      });
+      return jsonOk({ result: await confirmPendingPreview(body) });
     }
-
-    if (!body.jobId || body.chargedAmount === undefined) {
-      throw new Error("Job id and bid amount are required.");
-    }
-    return jsonOk(
-      await previewProposal({
-        jobId: body.jobId,
-        coverLetter: body.coverLetter ?? "",
-        chargedAmount: Number(body.chargedAmount),
-        screeningAnswers: body.screeningAnswers,
-        confirmed: body.confirmed,
-      }),
-    );
+    return jsonOk(await previewProposal(body));
   } catch (error) {
     return jsonError(error);
   }

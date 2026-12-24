@@ -17,7 +17,3 @@ export function jsonError(
     headers: { ...NO_STORE, ...(mapped.headers ?? {}) },
   });
 }
-
-export async function readJson<T>(request: Request): Promise<T> {
-  return (await request.json()) as T;
-}

@@ -1,4 +1,5 @@
-import { jsonError, jsonOk, readJson } from "@/lib/http";
+import { jsonError, jsonOk } from "@/lib/http";
+import { validatedJson, workSchema } from "@/lib/validation";
 import {
   getMessages,
   listContracts,
@@ -35,77 +36,17 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const body = await readJson<{
-      intent?: string;
-      invitationId?: string;
-      action?: "accept_invitation" | "decline_invitation" | string;
-      coverLetter?: string;
-      chargedAmount?: number;
-      offerId?: string;
-      milestoneId?: string;
-      note?: string;
-      roomId?: string;
-      text?: string;
-      confirmed?: boolean;
-    }>(request);
-
-    if (body.intent === "invitation") {
-      if (!body.invitationId || !body.action) {
-        throw new Error("Invitation id and action are required.");
-      }
-      if (
-        body.action !== "accept_invitation" &&
-        body.action !== "decline_invitation"
-      ) {
-        throw new Error("Unsupported invitation action.");
-      }
-      return jsonOk(
-        await respondToInvitation({
-          invitationId: body.invitationId,
-          action: body.action,
-          coverLetter: body.coverLetter,
-          chargedAmount: body.chargedAmount,
-          confirmed: body.confirmed,
-        }),
-      );
+    const body = await validatedJson(request, workSchema);
+    switch (body.intent) {
+      case "invitation":
+        return jsonOk(await respondToInvitation(body));
+      case "offer":
+        return jsonOk(await respondToOffer(body));
+      case "milestone":
+        return jsonOk(await submitMilestone(body));
+      case "message":
+        return jsonOk({ result: await sendMessage(body) });
     }
-
-    if (body.intent === "offer") {
-      if (!body.offerId || !body.action) {
-        throw new Error("Offer id and action are required.");
-      }
-      return jsonOk(
-        await respondToOffer({
-          offerId: body.offerId,
-          action: body.action,
-          confirmed: body.confirmed,
-        }),
-      );
-    }
-
-    if (body.intent === "milestone") {
-      if (!body.milestoneId) throw new Error("Milestone id is required.");
-      return jsonOk(
-        await submitMilestone({
-          milestoneId: body.milestoneId,
-          note: body.note,
-          confirmed: body.confirmed,
-        }),
-      );
-    }
-
-    if (body.intent === "message") {
-      if (!body.roomId) throw new Error("A message room is required.");
-      return jsonOk({
-        result: await sendMessage({
-          roomId: body.roomId,
-          text: body.text ?? "",
-          confirmed: body.confirmed,
-        }),
-      });
-    }
-
-    throw new Error("Unknown work action.");
   } catch (error) {
     return jsonError(error);
   }

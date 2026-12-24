@@ -1,4 +1,5 @@
-import { jsonError, jsonOk, readJson } from "@/lib/http";
+import { jsonError, jsonOk } from "@/lib/http";
+import { saveJobSchema, validatedJson } from "@/lib/validation";
 import { getJob, getSavedJobs, saveJob, searchJobs } from "@/lib/mcp/upwork";
 
 export async function GET(request: Request) {
@@ -27,12 +28,10 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const body = await readJson<{
-      jobId?: string;
-      confirmed?: boolean;
-    }>(request);
-    if (!body.jobId) throw new Error("Missing job id.");
-    return jsonOk({ result: await saveJob(body.jobId, body.confirmed) });
+    const body = await validatedJson(request, saveJobSchema);
+    return jsonOk({
+      result: await saveJob(body.jobId, body.confirmed, body.accountId),
+    });
   } catch (error) {
     return jsonError(error);
   }
