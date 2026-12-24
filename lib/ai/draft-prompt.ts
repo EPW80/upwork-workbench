@@ -1,3 +1,5 @@
+import { ValidationError } from "@/lib/errors";
+
 export type DraftProvider = "anthropic" | "openai";
 
 export type DraftingAvailability = {
@@ -11,7 +13,7 @@ export function resolveDraftProvider(
 ): DraftProvider {
   if (requested === "anthropic" || requested === "openai") {
     if (!available[requested]) {
-      throw new Error(
+      throw new ValidationError(
         requested === "anthropic"
           ? "Set ANTHROPIC_API_KEY to draft with Claude."
           : "Set OPENAI_API_KEY to draft with OpenAI.",
@@ -21,7 +23,7 @@ export function resolveDraftProvider(
   }
   if (available.anthropic) return "anthropic";
   if (available.openai) return "openai";
-  throw new Error(
+  throw new ValidationError(
     "Add ANTHROPIC_API_KEY or OPENAI_API_KEY to draft a cover letter. The draft still needs your review.",
   );
 }
