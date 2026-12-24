@@ -1,4 +1,5 @@
-import { jsonError, jsonOk, readJson } from "@/lib/http";
+import { jsonError, jsonOk } from "@/lib/http";
+import { accountSelectionSchema, validatedJson } from "@/lib/validation";
 import { refreshAccounts, selectAccount, sessionStatus } from "@/lib/mcp/session";
 
 export async function GET() {
@@ -12,10 +13,7 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
-    const body = await readJson<{ orgUid?: string }>(request);
-    if (!body.orgUid) {
-      return jsonError(new Error("Choose an account."), "Choose an account.");
-    }
+    const body = await validatedJson(request, accountSelectionSchema);
     const account = await selectAccount(body.orgUid);
     return jsonOk({
       account: {

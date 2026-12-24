@@ -1,5 +1,6 @@
 import { draftingAvailability, draftCoverLetter } from "@/lib/ai/draft";
-import { jsonError, jsonOk, readJson } from "@/lib/http";
+import { jsonError, jsonOk } from "@/lib/http";
+import { draftSchema, validatedJson } from "@/lib/validation";
 
 export async function GET() {
   return jsonOk({ drafting: draftingAvailability() });
@@ -7,11 +8,8 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
-    const body = await readJson<{ jobId?: string; provider?: string }>(request);
-    if (!body.jobId) {
-      throw new Error("Choose a job before drafting a cover letter.");
-    }
-    return jsonOk(await draftCoverLetter({ jobId: body.jobId, provider: body.provider }));
+    const body = await validatedJson(request, draftSchema);
+    return jsonOk(await draftCoverLetter(body));
   } catch (error) {
     return jsonError(error);
   }
