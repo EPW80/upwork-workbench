@@ -31,7 +31,9 @@ stdio logs to stderr. stdout is the JSON-RPC channel.
 | `preview_proposal` | Yes | `confirmed` must be true. Does not spend Connects until confirm |
 | `confirm_proposal` | Yes | `previewId`, `type`, `confirmed`. Must match the in-memory ledger |
 
-Offer, milestone, and message writes stay on the desk HTTP API.
+Offer, milestone, and message writes stay on the desk HTTP API. The desk and HTTP bridge share preview reservations. The stdio process has an independent ledger. Confirm a preview through the same process that created it.
+
+After uncertain delivery, stop and check Upwork. Only if the user verifies that a replacement is needed may the host pass `replacementVerified: true` to `preview_proposal`. Always obtain fresh human approval.
 
 ## Resources
 

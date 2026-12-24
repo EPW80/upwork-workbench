@@ -85,13 +85,20 @@ If you later host a different MCP server that does not hold Upwork OAuth tokens:
 
 Any hosted HTTP MCP server still needs authentication, TLS, a private network, and secrets kept out of the image.
 
+## Reviewing writes
+
+Switching accounts clears the desk and its approvals. Review the selected job, message recipient, or individual milestone again after editing. Desk API clients must send the selected account’s `orgUid` as `accountId` with every Upwork write.
+
+**If a submission needs verification**, check Upwork for the original action. If it succeeded, stop. If you verified that it did not complete, acknowledge the check and create a fresh preview. Never repeat an uncertain confirmation. A definitive rejection allows another manual review of the pending preview.
+
 ## Safety
 
 - Tokens stay in the local `.data/` vault and are never sent to the browser.
-- Proposal, invitation, offer, milestone, and message writes require an explicit confirmation.
+- Proposal, invitation, offer, milestone, message, and save-job writes require an explicit confirmation.
 - Proposal submit needs a preview first, then a second confirmation.
 - Binding money or contract acceptance finishes on upwork.com when Upwork returns a `finalize_url`.
-- MCP responses are cached in memory for less than 24 hours.
+- Dashboard and profile reads are cached in memory for 15 minutes per selected account, and cleared on writes, account switches, and disconnect.
+- Every local API route rejects non-loopback `Host` and `Origin` headers through `proxy.ts`.
 
 ## Terms
 
@@ -102,5 +109,7 @@ Use of this app is subject to the [Upwork API & MCP Terms of Use](https://www.up
 - `npm run dev` — local desk on `127.0.0.1:3000`
 - `npm run mcp` — stdio MCP bridge
 - `npm run typecheck` — TypeScript
-- `npm test` — OAuth, confirm, draft, and loopback gates
+- `npm test` — OAuth, confirm, envelope, cache, session recovery, vault, draft, and loopback gates
+- `npm run test:e2e` — run after `npm run build` and `npx playwright install chromium`. Uses a temporary vault and a local MCP fixture.
+- `npm run smoke` — read-only check against a running desk (no writes)
 - `npm run build` — production build
