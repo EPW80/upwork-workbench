@@ -1,6 +1,10 @@
 # Desk HTTP API
 
-All routes run on the loopback Next server. Errors return `{ "error": "..." }`. Missing sign-in is `401`. Missing confirmation is `409`.
+All routes run on the loopback Next server and share one `Host`/`Origin` guard (`proxy.ts`): non-loopback `Host` values or a non-loopback `Origin` header return `403`. Errors return `{ "error": "..." }` with `Cache-Control: no-store`.
+
+Invalid JSON, non-object bodies and invalid fields return `400`. Identifiers must be nonempty strings. Bids must be finite positive JSON numbers. Missing sign-in returns `401`. Missing approval, stale account or unavailable preview returns `409`. Rate limits return `429` with `Retry-After` when a positive duration is available. Upwork and transport failures return `502`. Unexpected and vault failures return `500`. The session endpoint reports restoration errors in its status body.
+
+A dispatched write with an uncertain outcome returns `502` with `previewState: "unknown"` and a verification URL. A blocked preview retry returns `409`. Verify the action on Upwork before requesting a replacement with `replacementVerified: true`. The old preview ID stays blocked.
 
 ## Session and auth
 
@@ -32,24 +36,24 @@ Search modes: `smart_search` (default), `search`, `most_recent`.
 
 ## Writes
 
-Every write needs `"confirmed": true`.
+Every Upwork write requires `confirmed: true` and `accountId` equal to `GET /api/session`’s `selectedAccount.orgUid`. Drafting is a read. The optional `replacementVerified` flag applies only after human verification.
 
 | Method | Path | Body | Notes |
 | --- | --- | --- | --- |
-| `POST` | `/api/jobs` | `{ jobId, confirmed }` | Save job |
-| `POST` | `/api/proposals` | `{ intent: "preview", jobId, coverLetter, chargedAmount, screeningAnswers?, confirmed }` | Creates preview, stores ledger entry |
-| `POST` | `/api/proposals` | `{ intent: "confirm", previewId, type, confirmed }` | Submits matching preview |
-| `POST` | `/api/proposals/draft` | `{ jobId, provider? }` | Returns letter text. Does not write to Upwork |
+| `POST` | `/api/jobs` | `{ accountId, jobId, confirmed }` | Save job |
+| `POST` | `/api/proposals` | `{ accountId, intent: "preview", jobId, coverLetter, chargedAmount, screeningAnswers?, confirmed }` | Creates preview, stores ledger entry |
+| `POST` | `/api/proposals` | `{ accountId, intent: "confirm", previewId, type, confirmed }` | Reserves the matching preview. Only a definitive rejection or failure before dispatch permits a manual retry. |
+| `POST` | `/api/proposals/draft` | `{ jobId, provider? }` | Returns letter text. Does not write to Upwork. Missing job id or model key is `400` |
 | `GET` | `/api/proposals/draft` | | `{ drafting: { anthropic, openai } }` |
-| `POST` | `/api/work` | `{ intent: "invitation", invitationId, action, coverLetter?, chargedAmount?, confirmed }` | `accept_invitation` or `decline_invitation` |
-| `POST` | `/api/work` | `{ intent: "offer", offerId, action, confirmed }` | `accept`, `decline`, `request_changes` |
-| `POST` | `/api/work` | `{ intent: "milestone", milestoneId, note?, confirmed }` | Submit milestone |
-| `POST` | `/api/work` | `{ intent: "message", roomId, text, confirmed }` | Send message |
+| `POST` | `/api/work` | `{ accountId, intent: "invitation", invitationId, action, coverLetter?, chargedAmount?, confirmed }` | `accept_invitation` or `decline_invitation`; a supplied bid must be a positive number |
+| `POST` | `/api/work` | `{ accountId, intent: "offer", offerId, action, confirmed }` | `accept`, `decline`, or `request_changes` only |
+| `POST` | `/api/work` | `{ accountId, intent: "milestone", milestoneId, note?, confirmed }` | Submit milestone |
+| `POST` | `/api/work` | `{ accountId, intent: "message", roomId, text, confirmed }` | Send message |
 
 ## Local MCP HTTP
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| `GET` `POST` `DELETE` | `/api/mcp` | Streamable HTTP MCP. Loopback `Host` required. Non-loopback `Origin` is rejected |
+| `GET` `POST` `DELETE` | `/api/mcp` | Streamable HTTP MCP with `no-store, no-transform`. Loopback `Host` required. Non-loopback `Origin` is rejected |
 
 See [06-mcp-bridge.md](06-mcp-bridge.md) for tools.

@@ -9,16 +9,34 @@ npm run typecheck
 npm test
 npm run lint
 npm run build
+npx playwright install chromium
+npm run test:e2e
+git diff --check
 ```
 
 Expected:
 
 - Typecheck exits 0
-- Vitest: 6 files, 24 tests
+- Vitest passes all unit and integration tests
+- Playwright passes all Chromium and HTTP scenarios
 - Lint exits 0
 - Build lists `/api/mcp` and `/api/proposals/draft`
 
-Current tests cover OAuth state, confirm gates, draft prompt rules, the loopback guard, tool call envelopes, and job id and title parsing. They do not call live Upwork.
+Current tests cover OAuth state, confirm gates and preview retention, draft prompt rules and the two-call draft flow, the loopback host/origin guard, tool call envelopes, job id/title/cursor parsing, preview extraction, account-scoped cache and TTLs, HTTP error mapping, JSON body parsing, vault atomicity and damage handling, and session recovery (retry reads once, never replay writes, surface rate limits and auth failures). They do not call live Upwork.
+
+## Production browser suite
+
+Run the build before `npm run test:e2e`. Leave loopback ports 3110 and 3911 free. Playwright launches the production desk with model keys disabled, an isolated temporary vault and a local MCP server. It exercises account switching, delayed responses, message and milestone reviews, pagination, draft edits, concurrent desk and bridge confirmations, rejection, uncertain delivery, finalization links and disconnect. It checks all API guards, validation and streaming headers.
+
+## Read-only smoke script
+
+With the desk running (`npm run dev`):
+
+```bash
+npm run smoke
+```
+
+It calls `GET /api/proposals/draft`, `GET /api/session`, and (when signed in with a selected account) `GET /api/jobs?mode=smart_search`. It never writes to Upwork. Set `WORKBENCH_URL` or `PORT` if the desk is not on `127.0.0.1:3000`.
 
 ## Desk smoke test
 
@@ -30,7 +48,7 @@ Current tests cover OAuth state, confirm gates, draft prompt rules, the loopback
 6. Open a job. Confirm Connects, client rating, cover letter, bid, preview checkbox, and confirm checkbox.
 7. `GET /api/jobs` without a session should return `401`.
 
-A fake callback with the wrong state should redirect to `/?auth_error=OAuth state mismatch`.
+A fake callback redirects to `/?auth_error=...`. The state mismatch check requires a sign-in in progress.
 
 ## Bridge smoke test
 

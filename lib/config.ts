@@ -1,4 +1,14 @@
-export const UPWORK_MCP_URL = "https://mcp.upwork.com/mcp";
+// The browser suite must fail closed if its isolated upstream is missing.
+function upstreamUrl(): string {
+  if (process.env.WORKBENCH_TEST_MODE !== "1") return "https://mcp.upwork.com/mcp";
+  const url = process.env.WORKBENCH_TEST_UPSTREAM_URL;
+  if (!process.env.WORKBENCH_DATA_DIR || url !== "http://127.0.0.1:3911/mcp") {
+    throw new Error("Browser tests require a temporary vault and the local MCP fixture.");
+  }
+  return url;
+}
+
+export const UPWORK_MCP_URL = upstreamUrl();
 export const APP_NAME = "upwork-workbench";
 export const APP_VERSION = "0.1.0";
 export const LOOPBACK_HOST = "127.0.0.1";
