@@ -29,6 +29,7 @@ vi.mock("@/lib/mcp/session", () => ({
 import {
   confirmPendingPreview,
   getDashboard,
+  getProfileBundle,
   respondToInvitation,
   respondToOffer,
   saveJob,
@@ -147,5 +148,35 @@ describe("write validation", () => {
       }),
     ).rejects.toBeInstanceOf(ValidationError);
     expect(mocks.callUpwork).not.toHaveBeenCalled();
+  });
+});
+
+describe("profile bundle resilience", () => {
+  it("keeps partial profile data when one sub-call fails", async () => {
+    mocks.callUpwork.mockImplementation(
+      (tool: string, args?: Record<string, unknown>) => {
+        if (tool === "get_profile" && args?.action === "get") {
+          return Promise.resolve({ data: { title: "Engineer" } });
+        }
+        if (tool === "get_profile" && args?.action === "list_highlights") {
+          return Promise.resolve({ data: [] });
+        }
+        if (tool === "get_profile" && args?.action === "connects_balance") {
+          return Promise.resolve({ data: { connects: 7 } });
+        }
+        return Promise.reject(new Error("financials unavailable"));
+      },
+    );
+
+    const bundle = await getProfileBundle();
+    expect(bundle.profile).toEqual({ title: "Engineer" });
+    expect(bundle.connects).toEqual({ connects: 7 });
+    expect(bundle.financials).toBeNull();
+    expect(bundle.warnings).toBeTruthy();
+
+    // Cached for the same account.
+    const calls = mocks.callUpwork.mock.calls.length;
+    await getProfileBundle();
+    expect(mocks.callUpwork.mock.calls.length).toBe(calls);
   });
 });

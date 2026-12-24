@@ -1,4 +1,7 @@
-import { prepareProposal } from "@/lib/mcp/upwork";
+import { MODEL_TIMEOUT_MS } from "@/lib/config";
+import { ValidationError } from "@/lib/errors";
+import { isRecord, pickString } from "@/lib/json";
+import { getDraftContext } from "@/lib/mcp/upwork";
 import {
   resolveDraftProvider,
   stripDraftFences,
@@ -20,52 +23,127 @@ export function draftingAvailability(): DraftingAvailability {
   };
 }
 
-async function completeAnthropic(prompt: string): Promise<string> {
-  const response = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-api-key": process.env.ANTHROPIC_API_KEY ?? "",
-      "anthropic-version": "2023-06-01",
-    },
-    body: JSON.stringify({
-      model: process.env.ANTHROPIC_MODEL || DEFAULT_ANTHROPIC_MODEL,
-      max_tokens: 1024,
-      messages: [{ role: "user", content: prompt }],
-    }),
-  });
-  const payload = (await response.json()) as {
-    error?: { message?: string };
-    content?: Array<{ type?: string; text?: string }>;
-  };
-  if (!response.ok) {
-    throw new Error(payload.error?.message || "Claude could not draft the letter.");
+type ModelReply = {
+  ok: boolean;
+  status: number;
+  payload: unknown;
+  raw: string;
+};
+
+async function postJson(
+  url: string,
+  init: RequestInit,
+  providerLabel: string,
+): Promise<ModelReply> {
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      ...init,
+      signal: AbortSignal.timeout(MODEL_TIMEOUT_MS),
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.name === "TimeoutError" || error.name === "AbortError")
+    ) {
+      throw new Error(`${providerLabel} took too long to draft. Try again.`);
+    }
+    throw new Error(
+      `Could not reach ${providerLabel}. Check your connection and API key.`,
+    );
   }
-  const text = payload.content?.find((part) => part.type === "text")?.text;
+
+  let raw = "";
+  try {
+    raw = await response.text();
+  } catch {
+    raw = "";
+  }
+  let payload: unknown = {};
+  try {
+    payload = raw ? JSON.parse(raw) : {};
+  } catch {
+    payload = {};
+  }
+  return { ok: response.ok, status: response.status, payload, raw };
+}
+
+function errorMessageFrom(payload: unknown): string | undefined {
+  if (!isRecord(payload)) return undefined;
+  const nested = isRecord(payload.error) ? payload.error : undefined;
+  return pickString(nested, ["message"]) ?? pickString(payload, ["error"]);
+}
+
+async function completeAnthropic(prompt: string): Promise<string> {
+  const reply = await postJson(
+    "https://api.anthropic.com/v1/messages",
+    {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-api-key": process.env.ANTHROPIC_API_KEY ?? "",
+        "anthropic-version": "2023-06-01",
+      },
+      body: JSON.stringify({
+        model: process.env.ANTHROPIC_MODEL || DEFAULT_ANTHROPIC_MODEL,
+        max_tokens: 1024,
+        messages: [{ role: "user", content: prompt }],
+      }),
+    },
+    "Claude",
+  );
+  if (!reply.ok) {
+    throw new Error(
+      errorMessageFrom(reply.payload) ||
+        `Claude could not draft the letter (HTTP ${reply.status}).`,
+    );
+  }
+  const content =
+    isRecord(reply.payload) && Array.isArray(reply.payload.content)
+      ? reply.payload.content
+      : [];
+  const text = content
+    .flatMap((part) =>
+      isRecord(part) && part.type === "text" && typeof part.text === "string"
+        ? [part.text]
+        : [],
+    )
+    .join("\n")
+    .trim();
   if (!text) throw new Error("Claude returned an empty draft.");
   return stripDraftFences(text);
 }
 
 async function completeOpenAI(prompt: string): Promise<string> {
-  const response = await fetch("https://api.openai.com/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      authorization: `Bearer ${process.env.OPENAI_API_KEY ?? ""}`,
+  const reply = await postJson(
+    "https://api.openai.com/v1/chat/completions",
+    {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${process.env.OPENAI_API_KEY ?? ""}`,
+      },
+      body: JSON.stringify({
+        model: process.env.OPENAI_MODEL || DEFAULT_OPENAI_MODEL,
+        messages: [{ role: "user", content: prompt }],
+      }),
     },
-    body: JSON.stringify({
-      model: process.env.OPENAI_MODEL || DEFAULT_OPENAI_MODEL,
-      messages: [{ role: "user", content: prompt }],
-    }),
-  });
-  const payload = (await response.json()) as {
-    error?: { message?: string };
-    choices?: Array<{ message?: { content?: string } }>;
-  };
-  if (!response.ok) {
-    throw new Error(payload.error?.message || "OpenAI could not draft the letter.");
+    "OpenAI",
+  );
+  if (!reply.ok) {
+    throw new Error(
+      errorMessageFrom(reply.payload) ||
+        `OpenAI could not draft the letter (HTTP ${reply.status}).`,
+    );
   }
-  const text = payload.choices?.[0]?.message?.content;
+  const choices =
+    isRecord(reply.payload) && Array.isArray(reply.payload.choices)
+      ? reply.payload.choices
+      : [];
+  const first = choices[0];
+  const message =
+    isRecord(first) && isRecord(first.message) ? first.message : undefined;
+  const text = pickString(message, ["content"]);
   if (!text) throw new Error("OpenAI returned an empty draft.");
   return stripDraftFences(text);
 }
@@ -75,10 +153,10 @@ export async function draftCoverLetter(input: {
   provider?: string;
 }): Promise<{ coverLetter: string; provider: DraftProvider; jobId: string }> {
   if (!input.jobId.trim()) {
-    throw new Error("Choose a job before drafting a cover letter.");
+    throw new ValidationError("Choose a job before drafting a cover letter.");
   }
   const provider = resolveDraftProvider(input.provider, draftingAvailability());
-  const bundle = await prepareProposal(input.jobId);
+  const bundle = await getDraftContext(input.jobId);
   const prompt = buildDraftPrompt({
     job: bundle.job,
     profile: bundle.profile,

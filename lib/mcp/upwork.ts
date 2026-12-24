@@ -126,37 +126,109 @@ export async function saveJob(
   return payload.data;
 }
 
-export async function getProfileBundle() {
+function settledValue(
+  result: PromiseSettledResult<{ data: unknown }>,
+): unknown {
+  return result.status === "fulfilled" ? result.value.data : null;
+}
+
+// Only fail the bundle when every sub-call failed; partial data beats a blank view.
+function fatalSettledError(
+  results: PromiseSettledResult<unknown>[],
+): unknown | undefined {
+  const rejected = results.filter(
+    (result): result is PromiseRejectedResult => result.status === "rejected",
+  );
+  return rejected.length === results.length ? rejected[0].reason : undefined;
+}
+
+export type ProfileBundle = {
+  profile: unknown;
+  highlights: unknown;
+  connects: unknown;
+  financials: unknown;
+  warnings?: string[];
+};
+
+function settledWarnings(results: PromiseSettledResult<unknown>[]): {
+  warnings?: string[];
+} {
+  return results.some((result) => result.status === "rejected")
+    ? { warnings: ["Some profile details could not be loaded."] }
+    : {};
+}
+
+// Minimal profile read for drafting: one upstream call, no highlights,
+// Connects, or financials.
+export async function getProfileCore() {
   const status = await sessionStatus();
-  const role = status.selectedAccount?.role;
-  if (role === "FL_AGENCY") {
-    const [agency, financials] = await Promise.all([
-      callUpwork("get_agency", { action: "get_profile" }),
-      callUpwork("get_freelancer_financials", { action: "connects_balance" }),
+  if (status.selectedAccount?.role === "FL_AGENCY") {
+    return (await callUpwork("get_agency", { action: "get_profile" })).data;
+  }
+  return (await callUpwork("get_profile", { action: "get" })).data;
+}
+
+export async function getProfileBundle(): Promise<ProfileBundle> {
+  const status = await sessionStatus();
+  const scope = status.selectedAccount?.orgUid;
+  sweepCache();
+  const key = scopeKey(scope, "profile");
+  const hit = cacheGet<ProfileBundle>(key);
+  if (hit !== undefined) return hit;
+
+  const cacheSet = cacheWriter();
+  const read = (tool: string, args: Record<string, unknown>) =>
+    callUpwork(tool, args, { accountId: scope });
+  if (status.selectedAccount?.role === "FL_AGENCY") {
+    const results = await Promise.allSettled([
+      read("get_agency", { action: "get_profile" }),
+      read("get_freelancer_financials", { action: "connects_balance" }),
     ]);
-    return {
-      profile: agency.data,
+    const fatal = fatalSettledError(results);
+    if (fatal) throw fatal;
+    const [agency, financials] = results;
+    const bundle: ProfileBundle = {
+      profile: settledValue(agency),
       highlights: null,
-      connects: financials.data,
-      financials: financials.data,
+      connects: settledValue(financials),
+      financials: settledValue(financials),
+      ...settledWarnings(results),
     };
+    cacheSet(key, bundle);
+    return bundle;
   }
 
-  const [profile, highlights, connects, financials] = await Promise.all([
-    callUpwork("get_profile", { action: "get" }),
-    callUpwork("get_profile", { action: "list_highlights" }),
-    callUpwork("get_profile", { action: "connects_balance" }),
-    callUpwork("get_freelancer_financials", { action: "summary" }).catch(
-      async () => callUpwork("get_freelancer_financials", {}),
+  const results = await Promise.allSettled([
+    read("get_profile", { action: "get" }),
+    read("get_profile", { action: "list_highlights" }),
+    read("get_profile", { action: "connects_balance" }),
+    read("get_freelancer_financials", { action: "summary" }).catch(() =>
+      read("get_freelancer_financials", {}),
     ),
   ]);
-
-  return {
-    profile: profile.data,
-    highlights: highlights.data,
-    connects: connects.data,
-    financials: financials.data,
+  const fatal = fatalSettledError(results);
+  if (fatal) throw fatal;
+  const [profile, highlights, connects, financials] = results;
+  const bundle: ProfileBundle = {
+    profile: settledValue(profile),
+    highlights: settledValue(highlights),
+    connects: settledValue(connects),
+    financials: settledValue(financials),
+    ...settledWarnings(results),
   };
+  cacheSet(key, bundle);
+  return bundle;
+}
+
+// What the model needs to draft a letter: the job plus the profile. The old
+// path went through prepareProposal(), which also listed invitations,
+// proposals, highlights, Connects, and financials before the model ran.
+export async function getDraftContext(jobRef: string) {
+  const [job, profile] = await Promise.all([getJob(jobRef), getProfileCore()]);
+  const jobRecord = isRecord(job) ? job : {};
+  const numericId =
+    pickString(jobRecord, ["id", "job_id", "numeric_id"]) ?? jobRef;
+  return { job, numericId, profile };
 }
 
 export async function listProposals() {
