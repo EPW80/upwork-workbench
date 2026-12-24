@@ -1,3 +1,4 @@
+import { connection } from "next/server";
 import { Suspense } from "react";
 import { Workbench, type SessionStatus } from "@/components/Workbench";
 import { ensureAccountsSafe } from "@/lib/api-session";
@@ -9,6 +10,8 @@ async function WorkbenchLoader({
 }: {
   searchParams: Promise<{ auth_error?: string; connected?: string }>;
 }) {
+  // Never initialize a shared MCP transport from a speculative prerender.
+  await connection();
   const params = await searchParams;
   const status = (await ensureAccountsSafe()) as SessionStatus;
   let dashboard: unknown = null;

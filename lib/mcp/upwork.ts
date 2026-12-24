@@ -1,4 +1,4 @@
-import { cacheGet, cacheSet, sweepCache } from "@/lib/mcp/cache";
+import { cacheClear, cacheGet, cacheWriter, sweepCache } from "@/lib/mcp/cache";
 import { extractPreview } from "@/lib/mcp/parse";
 import {
   callUpwork,
@@ -9,24 +9,36 @@ import {
 import { requireConfirmation } from "@/lib/security/confirm-gate";
 import { isRecord, pickString } from "@/lib/json";
 
+// Cached reads belong to one signed-in account. Without the scope, switching
+// accounts serves the previous account's dashboard until the TTL expires.
+function scopeKey(scope: string | undefined, name: string): string {
+  return `${scope ?? "none"}:${name}`;
+}
+
 async function cachedCall(
-  key: string,
+  scope: string | undefined,
+  name: string,
   tool: string,
   args: Record<string, unknown>,
 ) {
   sweepCache();
+  const key = scopeKey(scope, name);
   const hit = cacheGet<unknown>(key);
   if (hit !== undefined) return hit;
-  const payload = await callUpwork(tool, args);
+  const cacheSet = cacheWriter();
+  const payload = await callUpwork(tool, args, { accountId: scope });
   cacheSet(key, payload.data);
   return payload.data;
 }
 
 export async function getDashboard() {
   const status = await sessionStatus();
-  const data = await cachedCall("dashboard", "get_freelancer_dashboard", {
-    action: "check",
-  });
+  const data = await cachedCall(
+    status.selectedAccount?.orgUid,
+    "dashboard",
+    "get_freelancer_dashboard",
+    { action: "check" },
+  );
   return { status, dashboard: data };
 }
 
