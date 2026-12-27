@@ -1,6 +1,12 @@
 import { useState } from "react";
 import { upworkFinalizeUrl } from "@/lib/mcp/parse";
-import { jobId } from "@/lib/ui-jobs";
+import { isRecord } from "@/lib/json";
+import { jobId, jobIsFixedPrice } from "@/lib/ui-jobs";
+import {
+  EMPTY_FIXED_PRICE_TERMS,
+  fixedTermsFromDraft,
+  type FixedPriceTermsDraft,
+} from "@/components/views/FixedPriceTermsFields";
 import { ApiError } from "@/components/shared/api";
 import { itemId } from "@/components/shared/records";
 import type { JobSearch } from "@/components/hooks/useJobSearch";
@@ -24,6 +30,9 @@ type ConfirmationsOptions = {
 export function useConfirmations({ session, search, work }: ConfirmationsOptions) {
   const [coverLetter, setCoverLetter] = useState("");
   const [bid, setBid] = useState("");
+  const [fixedTerms, setFixedTerms] = useState<FixedPriceTermsDraft>(
+    EMPTY_FIXED_PRICE_TERMS,
+  );
   const [reviewed, setReviewed] = useState(false);
   const [saveReviewed, setSaveReviewed] = useState(false);
   const [preview, setPreview] = useState<PreviewState | null>(null);
@@ -50,6 +59,7 @@ export function useConfirmations({ session, search, work }: ConfirmationsOptions
   function clearDraft() {
     setCoverLetter("");
     setBid("");
+    setFixedTerms(EMPTY_FIXED_PRICE_TERMS);
     setReviewed(false);
     setSaveReviewed(false);
     setConfirmReady(false);
@@ -112,6 +122,9 @@ export function useConfirmations({ session, search, work }: ConfirmationsOptions
       session.setError("Review a complete proposal before creating a preview.");
       return;
     }
+    const job = isRecord(search.jobDetail) ? search.jobDetail : search.selectedJob;
+    const terms =
+      job && jobIsFixedPrice(job) ? fixedTermsFromDraft(fixedTerms) : {};
     const result = await session.runAction(
       () =>
         session.api<{
@@ -125,6 +138,7 @@ export function useConfirmations({ session, search, work }: ConfirmationsOptions
             jobId: id,
             coverLetter,
             chargedAmount: Number(bid),
+            ...terms,
             confirmed: reviewed,
             replacementVerified,
           }),
@@ -395,6 +409,11 @@ export function useConfirmations({ session, search, work }: ConfirmationsOptions
     invalidateDraft();
   }
 
+  function changeFixedTerms(value: FixedPriceTermsDraft) {
+    setFixedTerms(value);
+    invalidateDraft();
+  }
+
   function changeMessageText(value: string) {
     setMessageText(value);
     setMessageReviewed(false);
@@ -438,6 +457,8 @@ export function useConfirmations({ session, search, work }: ConfirmationsOptions
     setCoverLetter,
     bid,
     setBid,
+    fixedTerms,
+    changeFixedTerms,
     reviewed,
     setReviewed,
     saveReviewed,

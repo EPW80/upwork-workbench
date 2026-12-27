@@ -18,6 +18,7 @@ import {
 } from "@/lib/mcp/upwork";
 import { ensureAccounts } from "@/lib/mcp/upwork";
 import { sessionStatus } from "@/lib/mcp/session";
+import { FIXED_PRICE_DURATIONS, PAYMENT_MODES } from "@/lib/proposal-terms";
 
 function textResult(data: unknown) {
   return {
@@ -200,16 +201,42 @@ export function createWorkbenchServer(): McpServer {
     "preview_proposal",
     {
       description:
-        "Create an Upwork proposal preview. This spends no Connects until confirm_proposal. confirmed must be true.",
+        "Create an Upwork proposal preview. This spends no Connects until confirm_proposal. confirmed must be true. A fixed-price job also needs estimatedDuration and paymentMode (plus milestones when paying by milestone); ask the freelancer for them. A fixed-price preview carries ask_user (Upwork's Dispute Assistance terms): show it to the freelancer and get their answer before confirm_proposal.",
       inputSchema: z.object({
         jobId: z.string().trim().min(1).describe("Upwork job id"),
         coverLetter: z.string().describe("Reviewed cover letter"),
-        chargedAmount: z.number().positive().finite().describe("Bid amount"),
+        chargedAmount: z
+          .number()
+          .positive()
+          .finite()
+          .describe("Hourly rate, or the total price for a fixed-price job"),
         screeningAnswers: z
           .array(z.object({ question: z.string(), answer: z.string() }))
           .optional()
           .describe(
             "Answers to the job's screening questions, as returned by prepare_proposal",
+          ),
+        estimatedDuration: z
+          .enum(FIXED_PRICE_DURATIONS)
+          .optional()
+          .describe("Fixed-price only: how long the project will take"),
+        paymentMode: z
+          .enum(PAYMENT_MODES)
+          .optional()
+          .describe(
+            "Fixed-price only: by_project (whole amount on delivery) or by_milestone",
+          ),
+        milestones: z
+          .array(
+            z.object({
+              description: z.string().describe("What is delivered, at most 200 characters"),
+              amount: z.number().finite().describe("5 to 50000"),
+              dueDate: z.string().optional().describe("YYYY-MM-DD"),
+            }),
+          )
+          .optional()
+          .describe(
+            "With paymentMode by_milestone: the milestones, which must add up to chargedAmount",
           ),
         replacementVerified: z.boolean().optional().describe(
           "True only after checking Upwork following an uncertain submission",
@@ -224,6 +251,9 @@ export function createWorkbenchServer(): McpServer {
       coverLetter,
       chargedAmount,
       screeningAnswers,
+      estimatedDuration,
+      paymentMode,
+      milestones,
       replacementVerified,
       confirmed,
     }) =>
@@ -233,6 +263,9 @@ export function createWorkbenchServer(): McpServer {
           coverLetter,
           chargedAmount,
           screeningAnswers,
+          estimatedDuration,
+          paymentMode,
+          milestones,
           replacementVerified,
           confirmed,
         }),

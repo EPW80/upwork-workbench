@@ -1,6 +1,11 @@
 import { isRecord, pickNumber, pickString } from "@/lib/json";
-import { jobId, jobTitle } from "@/lib/ui-jobs";
+import { jobId, jobIsFixedPrice, jobTitle } from "@/lib/ui-jobs";
 import { RawDataDetails } from "@/components/shared/RawDataDetails";
+import {
+  FixedPriceTermsFields,
+  fixedTermsProblem,
+  type FixedPriceTermsDraft,
+} from "@/components/views/FixedPriceTermsFields";
 import type { ReactNode } from "react";
 
 type JobsViewProps = {
@@ -12,12 +17,14 @@ type JobsViewProps = {
   };
   coverLetter: string;
   bid: string;
+  fixedTerms: FixedPriceTermsDraft;
   reviewed: boolean;
   saveReviewed: boolean;
   needsVerification: boolean;
   previewPanel: ReactNode;
   onCoverLetterChange: (value: string) => void;
   onBidChange: (value: string) => void;
+  onFixedTermsChange: (value: FixedPriceTermsDraft) => void;
   onReviewedChange: (checked: boolean) => void;
   onSaveReviewedChange: (checked: boolean) => void;
   onDraftLetter: () => void;
@@ -31,12 +38,14 @@ export function JobsView({
   drafting,
   coverLetter,
   bid,
+  fixedTerms,
   reviewed,
   saveReviewed,
   needsVerification,
   previewPanel,
   onCoverLetterChange,
   onBidChange,
+  onFixedTermsChange,
   onReviewedChange,
   onSaveReviewedChange,
   onDraftLetter,
@@ -45,6 +54,9 @@ export function JobsView({
 }: JobsViewProps) {
   const client = detail && isRecord(detail.client) ? detail.client : undefined;
   const canDraft = Boolean(drafting?.anthropic || drafting?.openai);
+  const fixedPrice = detail ? jobIsFixedPrice(detail) === true : false;
+  const termsProblem =
+    fixedPrice && bid.trim() ? fixedTermsProblem(fixedTerms, bid) : undefined;
 
   return (
     <>
@@ -77,7 +89,7 @@ export function JobsView({
             />
           </label>
           <label className="field">
-            Bid amount
+            {fixedPrice ? "Fixed price (total)" : "Bid amount"}
             <input
               value={bid}
               disabled={busy}
@@ -85,6 +97,14 @@ export function JobsView({
               inputMode="decimal"
             />
           </label>
+          {fixedPrice && (
+            <FixedPriceTermsFields
+              terms={fixedTerms}
+              problem={termsProblem}
+              busy={busy}
+              onChange={onFixedTermsChange}
+            />
+          )}
           <label className="check">
             <input
               type="checkbox"
@@ -109,6 +129,7 @@ export function JobsView({
                 !reviewed ||
                 !bid.trim() ||
                 !coverLetter.trim() ||
+                Boolean(termsProblem) ||
                 needsVerification
               }
               onClick={onCreatePreview}

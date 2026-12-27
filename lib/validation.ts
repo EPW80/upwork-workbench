@@ -2,6 +2,7 @@ import * as z from "zod/v4";
 import { ValidationError } from "@/lib/errors";
 import { readJson } from "@/lib/request";
 import { PREVIEW_TYPES } from "@/lib/mcp/parse";
+import { FIXED_PRICE_DURATIONS, PAYMENT_MODES } from "@/lib/proposal-terms";
 
 const id = (label: string) => z.string().trim().min(1, `${label} is required.`);
 const confirmed = z.boolean().optional();
@@ -10,6 +11,13 @@ const bid = z.number().finite().positive("Bid amount must be positive.");
 const optionalBid = bid.optional();
 const base = { accountId, confirmed };
 const previewAction = { ...base, replacementVerified: z.boolean().optional() };
+// Fixed-price milestone; range, length and total are checked in
+// fixedPriceTermsProblem so the API and the form give the same messages.
+export const milestone = z.object({
+  description: z.string(),
+  amount: z.number().finite(),
+  dueDate: z.string().optional(),
+});
 
 export const accountSelectionSchema = z.object({ orgUid: id("Account id") });
 export const saveJobSchema = z.object({ ...base, jobId: id("Job id") });
@@ -30,6 +38,9 @@ export const proposalSchema = z.discriminatedUnion("intent", [
     attachments: z.array(z.string()).max(10).optional(),
     portfolioProjectIds: z.array(z.string()).max(4).optional(),
     boostConnects: z.number().int().positive().optional(),
+    estimatedDuration: z.enum(FIXED_PRICE_DURATIONS).optional(),
+    paymentMode: z.enum(PAYMENT_MODES).optional(),
+    milestones: z.array(milestone).max(100).optional(),
   }),
   z.object({
     ...base,

@@ -333,6 +333,8 @@ export function Workbench({
               drafting={status.drafting}
               coverLetter={confirmations.coverLetter}
               bid={confirmations.bid}
+              fixedTerms={confirmations.fixedTerms}
+              onFixedTermsChange={confirmations.changeFixedTerms}
               reviewed={confirmations.reviewed}
               saveReviewed={confirmations.saveReviewed}
               needsVerification={needsVerification}
