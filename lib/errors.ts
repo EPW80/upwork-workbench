@@ -21,7 +21,15 @@ export class AuthError extends Error {
   }
 }
 
+// The shared transport may be created by a different Next route bundle.
+const rateLimitBrand = Symbol.for("upwork.workbench.rateLimit");
 export class RateLimitError extends Error {
+  readonly [rateLimitBrand] = true;
+
+  static [Symbol.hasInstance](value: unknown): value is RateLimitError {
+    return value instanceof Error && rateLimitBrand in value;
+  }
+
   retryAfterSeconds?: number;
 
   constructor(

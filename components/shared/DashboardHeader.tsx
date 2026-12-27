@@ -4,6 +4,7 @@ type DashboardHeaderProps = {
   status: SessionStatus;
   connects: string | number | undefined;
   busy: boolean;
+  rateLimited: boolean;
   onRefresh: () => void;
   onSwitchAccount: () => void;
   onDisconnect: () => void;
@@ -13,6 +14,7 @@ export function DashboardHeader({
   status,
   connects,
   busy,
+  rateLimited,
   onRefresh,
   onSwitchAccount,
   onDisconnect,
@@ -36,11 +38,11 @@ export function DashboardHeader({
         <span className="chip">{status.mode ?? "mcp"} mode</span>
         <span className="chip">MCP /api/mcp</span>
         {talentAccounts.length > 1 ? (
-          <button className="ghost" disabled={busy} onClick={onSwitchAccount}>
+          <button className="ghost" disabled={busy && !rateLimited} onClick={onSwitchAccount}>
             Switch account
           </button>
         ) : null}
-        <button className="ghost" disabled={busy} onClick={onDisconnect}>
+        <button className="ghost" disabled={busy && !rateLimited} onClick={onDisconnect}>
           Disconnect
         </button>
       </div>

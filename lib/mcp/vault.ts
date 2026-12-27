@@ -219,7 +219,7 @@ async function recoverLock(target: string) {
 
 async function withFileLock<T>(name: string, work: () => Promise<T>): Promise<T> {
   await ensureDir();
-  const target = path.join(dataDir(), name);
+  const target = name === "vault.lock" ? path.join(dataDir(), "vault.lock") : path.join(dataDir(), "refresh.lock");
   const owner = process.pid + ":" + randomBytes(16).toString("hex");
   const deadline = Date.now() + 10_000;
   for (;;) {
