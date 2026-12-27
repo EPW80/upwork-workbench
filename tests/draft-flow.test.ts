@@ -23,6 +23,7 @@ vi.mock("@/lib/mcp/session", () => ({
 import { draftCoverLetter } from "../lib/ai/draft";
 
 const originalAnthropicKey = process.env.ANTHROPIC_API_KEY;
+const originalOpenaiKey = process.env.OPENAI_API_KEY;
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -62,6 +63,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
   if (originalAnthropicKey === undefined) delete process.env.ANTHROPIC_API_KEY;
   else process.env.ANTHROPIC_API_KEY = originalAnthropicKey;
+  if (originalOpenaiKey === undefined) delete process.env.OPENAI_API_KEY;
+  else process.env.OPENAI_API_KEY = originalOpenaiKey;
 });
 
 describe("cover letter drafting flow", () => {
@@ -95,6 +98,74 @@ describe("cover letter drafting flow", () => {
     await expect(
       draftCoverLetter({ jobId: "2135553798407415971" }),
     ).rejects.toThrow("bad key");
+    // Authentication failures are definitive: exactly one request.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries a rate-limited Claude call once and succeeds", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: { message: "slow down" } }), {
+          status: 429,
+          headers: { "content-type": "application/json", "retry-after": "1" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ content: [{ type: "text", text: "Hello again" }] }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await draftCoverLetter({ jobId: "2135553798407415971" });
+
+    expect(result.coverLetter).toBe("Hello again");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(body.model).toBe("claude-sonnet-5-6");
+  });
+
+  it("retries an overloaded OpenAI call once and succeeds", async () => {
+    process.env.OPENAI_API_KEY = "test-key";
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response("overloaded", {
+          status: 503,
+          headers: { "content-type": "text/plain" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ choices: [{ message: { content: "Hello team" } }] }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await draftCoverLetter({
+      jobId: "2135553798407415971",
+      provider: "openai",
+    });
+
+    expect(result.coverLetter).toBe("Hello team");
+    expect(result.provider).toBe("openai");
+    const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(body.model).toBe("gpt-5.4-mini");
+  });
+
+  it("does not retry a request that times out", async () => {
+    const abort = new Error("aborted");
+    abort.name = "AbortError";
+    const fetchMock = vi.fn().mockRejectedValue(abort);
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      draftCoverLetter({ jobId: "2135553798407415971" }),
+    ).rejects.toThrow("took too long to draft");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("reports a friendly error when the model returns a non-JSON body", async () => {

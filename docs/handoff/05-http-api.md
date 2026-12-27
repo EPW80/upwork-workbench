@@ -22,6 +22,7 @@ A dispatched write with an uncertain outcome returns `502` with `previewState: "
 | Method | Path | Query | Upwork tool |
 | --- | --- | --- | --- |
 | `GET` | `/api/dashboard` | | `get_freelancer_dashboard` `check` |
+| `GET` | `/api/dashboard` | `refresh=1` | Same, bypassing the 15-minute cache |
 | `GET` | `/api/jobs` | `mode`, `q`, `cursor` | `find_jobs` |
 | `GET` | `/api/jobs` | `id` | `find_jobs` `get` |
 | `GET` | `/api/jobs` | `saved=1` | `find_saved_jobs` `list` |

@@ -4,13 +4,18 @@ import {
   readFile,
   rm,
   stat,
+  utimes,
   writeFile,
 } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { VaultError } from "../lib/errors";
 import { clearVaultSecrets, readVault, updateVault } from "../lib/mcp/vault";
+
+const execFileAsync = promisify(execFile);
 
 let dir = "";
 const originalDataDir = process.env.WORKBENCH_DATA_DIR;
@@ -117,4 +122,88 @@ describe("local vault", () => {
     const stored = await readVault();
     expect(stored).toEqual({ clients: {} });
   });
+});
+
+describe("cross-process vault locking", () => {
+  const isWin32 = process.platform === "win32";
+  const itCrossProcess = isWin32 ? it.skip : it;
+
+  function tsx(): string {
+    return path.join("node_modules", ".bin", process.platform === "win32" ? "tsx.cmd" : "tsx");
+  }
+
+  itCrossProcess(
+    "two processes incrementing one vault lose no updates",
+    async () => {
+      const cycles = 10;
+      const script = path.join("tests", "fixtures", "vault-counter.mts");
+      const run = () =>
+        execFileAsync(tsx(), [script, String(cycles)], {
+          cwd: process.cwd(),
+          env: { ...process.env, WORKBENCH_DATA_DIR: dir },
+        }).then(({ stderr }) => {
+          if (stderr) throw new Error(stderr);
+        });
+      await Promise.all([run(), run()]);
+
+      const stored = (await readVault()) as { counter?: number };
+      expect(stored.counter).toBe(cycles * 2);
+    },
+    20_000,
+  );
+
+  itCrossProcess("recovers a lock abandoned by a killed process", async () => {
+    await updateVault((vault) => {
+      vault.lastIssuer = "issuer_1";
+    });
+    // Simulate a crashed holder: a lock file nobody will release, old enough
+    // to fall outside the staleness window.
+    await writeFile(path.join(dir, "vault.lock"), "dead:0", "utf8");
+    const past = new Date(Date.now() - 60_000);
+    await utimes(path.join(dir, "vault.lock"), past, past);
+
+    await updateVault((vault) => {
+      vault.lastIssuer = "issuer_2";
+    });
+    await expect(readVault()).resolves.toMatchObject({ lastIssuer: "issuer_2" });
+    await expect(stat(path.join(dir, "vault.lock"))).rejects.toThrow();
+  });
+
+  it("waits for a live lock held by another process", async () => {
+    // A second process holds the lockfile for 400ms. This process must wait
+    // for the release instead of failing or clobbering the holder.
+    await updateVault((vault) => {
+      vault.lastIssuer = "holder";
+    });
+    const gate = path.join(dir, "gate");
+    const holder = execFileAsync(
+      tsx(),
+      [path.join("tests", "fixtures", "vault-holder.mts")],
+      {
+        cwd: process.cwd(),
+        env: {
+          ...process.env,
+          WORKBENCH_DATA_DIR: dir,
+          WORKBENCH_GATE: gate,
+          WORKBENCH_HOLD_MS: "400",
+        },
+      },
+    );
+    // Wait until the child actually holds the lock.
+    for (let i = 0; i < 100; i += 1) {
+      if (await stat(gate).then(() => true, () => false)) break;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+
+    const started = Date.now();
+    await updateVault((vault) => {
+      vault.lastIssuer = "waiter";
+    });
+
+    expect(Date.now() - started).toBeGreaterThan(50);
+    await expect(readVault()).resolves.toMatchObject({
+      lastIssuer: "waiter",
+    });
+    await holder;
+  }, 20_000);
 });

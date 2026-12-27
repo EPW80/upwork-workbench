@@ -65,7 +65,12 @@ export class VaultError extends Error {
 
 export type ErrorResponse = {
   status: number;
-  body: { error: string; verificationUrl?: string; previewState?: "unknown" };
+  body: {
+    error: string;
+    verificationUrl?: string;
+    previewState?: "unknown";
+    retryAfterSeconds?: number;
+  };
   headers?: Record<string, string>;
 };
 
@@ -98,16 +103,19 @@ export function toErrorResponse(
     return { status: 401, body: { error: error.message } };
   }
   if (error instanceof RateLimitError) {
+    const retryAfterSeconds =
+      Number.isFinite(error.retryAfterSeconds) &&
+      (error.retryAfterSeconds ?? 0) > 0
+        ? Math.ceil(error.retryAfterSeconds!)
+        : undefined;
     return {
       status: 429,
-      body: { error: error.message },
-      ...(Number.isFinite(error.retryAfterSeconds) &&
-      (error.retryAfterSeconds ?? 0) > 0
-        ? {
-            headers: {
-              "Retry-After": String(Math.ceil(error.retryAfterSeconds!)),
-            },
-          }
+      body: {
+        error: error.message,
+        ...(retryAfterSeconds ? { retryAfterSeconds } : {}),
+      },
+      ...(retryAfterSeconds
+        ? { headers: { "Retry-After": String(retryAfterSeconds) } }
         : {}),
     };
   }
