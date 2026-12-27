@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { pickNumber, pickString } from "@/lib/json";
-import { itemId, itemRows, itemTitle } from "@/components/shared/records";
+import { displayValue, record, itemStatus, itemId, itemRows, itemTitle } from "@/components/shared/records";
 import { RawDataDetails } from "@/components/shared/RawDataDetails";
 import type { ReactNode } from "react";
 
@@ -37,27 +37,27 @@ function workItemFields(
   switch (view) {
     case "proposals":
       return [
-        ["Job title", pickString(item, ["title", "job_title"])],
-        ["Bid", pickNumber(item, ["charged_amount", "amount", "bid"])],
-        ["Status", pickString(item, ["status_label", "status"])],
+        ["Job title", itemTitle(item)],
+        ["Bid", pickNumber(item, ["charged_amount", "amount", "bid"]) ?? displayValue(record(item.terms).chargeRate)],
+        ["Status", itemStatus(item)],
         [
           "Submitted",
-          pickString(item, ["created_at", "submitted_at", "date"]),
+          pickString(item, ["created_at", "submitted_at", "date"]) ?? displayValue(record(item.auditDetails).createdDateTime),
         ],
       ];
     case "invitations":
       return [
-        ["Job title", pickString(item, ["title", "job_title"])],
-        ["Client", pickString(item, ["client_name", "client"])],
+        ["Job title", itemTitle(item)],
+        ["Client", pickString(item, ["client_name", "client"]) ?? displayValue(item.client)],
         [
           "Invited",
           pickString(item, ["created_at", "invited_at", "date"]),
         ],
-        ["Status", pickString(item, ["status_label", "status"])],
+        ["Status", itemStatus(item)],
       ];
     case "offers":
       return [
-        ["Client", pickString(item, ["client_name", "client"])],
+        ["Client", pickString(item, ["client_name", "client"]) ?? displayValue(item.client)],
         [
           "Contract",
           pickString(item, ["title", "job_title", "contract_title"]),
@@ -67,12 +67,12 @@ function workItemFields(
           pickNumber(item, ["amount", "charged_amount", "rate"]) ??
             pickString(item, ["amount", "charged_amount", "rate"]),
         ],
-        ["Status", pickString(item, ["status_label", "status"])],
+        ["Status", itemStatus(item)],
       ];
     case "contracts":
       return [
-        ["Client", pickString(item, ["client_name", "client"])],
-        ["Title", pickString(item, ["title", "job_title"])],
+        ["Client", pickString(item, ["client_name", "client"]) ?? displayValue(item.client)],
+        ["Title", itemTitle(item)],
         [
           "Rate",
           pickNumber(item, ["rate", "hourly_rate", "amount"]) ??
@@ -80,7 +80,7 @@ function workItemFields(
         ],
         ["Start", pickString(item, ["start_date"])],
         ["End", pickString(item, ["end_date"])],
-        ["Status", pickString(item, ["status_label", "status"])],
+        ["Status", itemStatus(item)],
       ];
   }
 }
@@ -140,6 +140,7 @@ export function WorkListView({
         Binding offer acceptance finishes on upwork.com if a finalize link is
         returned. Every write still needs your confirmation.
       </p>
+      {workItems != null && <RawDataDetails payload={workItems} summary="Raw list data" />}
       {selectedItem ? (
         <>
           <WorkItemCard view={view} item={selectedItem} />
@@ -225,12 +226,9 @@ export function WorkListView({
                 const amount = pickNumber(milestone, [
                   "amount",
                   "charged_amount",
-                ]);
-                const due = pickString(milestone, ["due_date", "deadline"]);
-                const status = pickString(milestone, [
-                  "status_label",
-                  "status",
-                ]);
+                ]) ?? displayValue(milestone.fundedAmount) ?? displayValue(milestone.depositAmount);
+                const due = pickString(milestone, ["due_date", "deadline"]) ?? displayValue(milestone.dueDateTime);
+                const status = itemStatus(milestone);
                 return (
                   <div
                     key={id || itemTitle(milestone)}

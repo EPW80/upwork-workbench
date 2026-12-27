@@ -187,6 +187,17 @@ export function createFakeUpwork(port: number) {
                 { room_id: "room_2", title: "Room two" },
               ],
             };
+      } else if (name === "get_profile") {
+        data = { data: {
+          personalData: { firstName: "Local", lastName: "Freelancer", title: "Engineer",
+            description: "Local portfolio", chargeRate: { displayValue: "$55/hr" } },
+          skills: [{ prettyName: "TypeScript" }],
+        } };
+      } else if (name === "list_freelancer_proposals" && values.action === "list") {
+        data = { data: { vendorProposals: { edges: [{ node: {
+          id: "p1", marketplaceJobPosting: { content: { title: "Local proposal" } },
+          status: { status_label: "Submitted" }, terms: { chargeRate: { displayValue: "$25/hr" } },
+        } }] } } };
       } else if (name === "list_offers") {
         data = { offers: [{ offer_id: "offer_1", title: "Local offer" }] };
       } else if (

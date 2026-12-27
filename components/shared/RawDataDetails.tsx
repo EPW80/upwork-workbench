@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { pretty } from "@/components/shared/records";
 
 // Collapsible home for the complete raw payload of a structured panel.
@@ -8,10 +9,11 @@ export function RawDataDetails({
   payload: unknown;
   summary?: string;
 }) {
+  const [open, setOpen] = useState(false);
   return (
-    <details>
+    <details onToggle={event => setOpen(event.currentTarget.open)}>
       <summary>{summary}</summary>
-      <pre className="preview">{pretty(payload)}</pre>
+      {open && <pre className="preview">{pretty(payload)}</pre>}
     </details>
   );
 }
