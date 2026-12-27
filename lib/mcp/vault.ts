@@ -30,6 +30,9 @@ export type VaultData = {
   oauthState?: string;
   discovery?: OAuthDiscoveryState;
   selectedAccount?: SelectedAccount;
+  // One pending OAuth flow: the state Upwork must echo back and the moment
+  // Connect started. Written by startOAuth, consumed once by finishOAuth.
+  pendingAuth?: { state: string; startedAt: number };
 };
 
 type EncryptedBlob = {
