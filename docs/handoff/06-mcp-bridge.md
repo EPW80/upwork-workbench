@@ -23,10 +23,10 @@ stdio logs to stderr. stdout is the JSON-RPC channel.
 | `get_job` | No | `jobId` |
 | `list_saved_jobs` | No | |
 | `get_profile` | No | |
-| `list_proposals` | No | |
-| `list_invitations` | No | |
-| `list_offers` | No | Read-only. Accepting an offer stays on the desk |
-| `list_contracts` | No | Read-only |
+| `list_proposals` | No | Optional `cursor` from `next_cursor` |
+| `list_invitations` | No | Optional `cursor` from `next_cursor` |
+| `list_offers` | No | Optional integer `page` from `next_page`. Accepting an offer stays on the desk |
+| `list_contracts` | No | Uses upstream `search` for discovery |
 | `list_milestones` | No | `contractId`. Submitting a milestone stays on the desk |
 | `get_messages` | No | `roomId`. Sending a message stays on the desk |
 | `prepare_proposal` | No | Job, profile, invitations, proposals |

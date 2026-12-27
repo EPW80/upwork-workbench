@@ -2,7 +2,7 @@
 
 All routes run on the loopback Next server and share one `Host`/`Origin` guard (`proxy.ts`): non-loopback `Host` values or a non-loopback `Origin` header return `403`. Errors return `{ "error": "..." }` with `Cache-Control: no-store`.
 
-Invalid JSON, non-object bodies and invalid fields return `400`. Identifiers must be nonempty strings. Bids must be finite positive JSON numbers. Missing sign-in returns `401`. Missing approval, stale account or unavailable preview returns `409`. Rate limits return `429` with `Retry-After` when a positive duration is available. Upwork and transport failures return `502`. Unexpected and vault failures return `500`. The session endpoint reports restoration errors in its status body.
+Invalid JSON, non-object bodies and invalid fields return `400`. Identifiers must be nonempty strings. Bids must be finite positive JSON numbers. Missing sign-in returns `401`. Missing approval, stale account or unavailable preview returns `409`. Rate limits return `429` with a `Retry-After` header and `retryAfterSeconds` in the JSON body when a positive duration is available. Upwork and transport failures return `502`. Unexpected and vault failures return `500`. The session endpoint reports restoration errors in its status body.
 
 A dispatched write with an uncertain outcome returns `502` with `previewState: "unknown"` and a verification URL. A blocked preview retry returns `409`. Verify the action on Upwork before requesting a replacement with `replacementVerified: true`. The old preview ID stays blocked.
 
@@ -27,11 +27,11 @@ A dispatched write with an uncertain outcome returns `502` with `previewState: "
 | `GET` | `/api/jobs` | `id` | `find_jobs` `get` |
 | `GET` | `/api/jobs` | `saved=1` | `find_saved_jobs` `list` |
 | `GET` | `/api/profile` | | `get_profile` or `get_agency`, financials |
-| `GET` | `/api/proposals` | | `list_freelancer_proposals` `list` |
+| `GET` | `/api/proposals` | optional `cursor` | `list_freelancer_proposals` `list` |
 | `GET` | `/api/proposals` | `job` | Prepare job, profile, invitations, proposals |
-| `GET` | `/api/work` | `view=invitations\|offers\|contracts\|messages` | Matching list tools |
+| `GET` | `/api/work` | `view=invitations\|offers\|contracts\|messages` | Invitations accept `cursor`, offers accept a positive integer `page`. Contract discovery uses `search` and room discovery uses `list_rooms` |
 | `GET` | `/api/work` | `view=milestones&contractId=` | `list_milestones` |
-| `GET` | `/api/work` | `view=messages&roomId=` | `get_messages` |
+| `GET` | `/api/work` | `view=messages&roomId=` | `get_messages` with `list_messages` |
 
 Search modes: `smart_search` (default), `search`, `most_recent`.
 
