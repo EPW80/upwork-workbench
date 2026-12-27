@@ -55,7 +55,7 @@ Claude Desktop example:
 
 On Windows, `cwd` can use forward slashes. The stdio process reads the same `.data/` vault as the desk. Both processes serialize vault writes behind a lockfile, but prefer the HTTP endpoint while the desk is open so both do not refresh the same Upwork tokens at once.
 
-Bridge tools can search jobs, load a profile, prepare a proposal, and draft a letter, and read offers, contracts, milestones, and room messages. `save_job`, `preview_proposal`, and `confirm_proposal` require `confirmed: true` after a human review. Offer, milestone, and message writes stay on the desk.
+The bridge exposes 17 tools. Agents can search jobs, load a profile, prepare a proposal, draft a letter, and read offers, contracts, milestones and room messages. `save_job`, `preview_proposal`, and `confirm_proposal` require `confirmed: true` after a human review. Offer, milestone, and message writes stay on the desk.
 
 ## Model drafting
 
@@ -94,12 +94,13 @@ Switching accounts clears the desk and its approvals. Review the selected job, m
 ## Safety
 
 - Dashboard and profile reads are cached in memory for 15 minutes per selected account, and cleared on writes, account switches, and disconnect. The Refresh button re-fetches the dashboard without the cache.
-- Tokens stay in the local `.data/` vault and are never sent to the browser. Vault writes are serialized across the desk and the stdio bridge with a lockfile.
+- Tokens stay in the local `.data/` vault and are never sent to the browser. Separate local locks serialize vault updates and token rotation across the desk and the stdio bridge.
 - Proposal, invitation, offer, milestone, message, and save-job writes require an explicit confirmation.
 - Proposal submit needs a preview first, then a second confirmation.
 - Binding money or contract acceptance finishes on upwork.com when Upwork returns a `finalize_url`.
-- A sign-in in progress survives a desk restart for ten minutes; a pending callback older than that, or one that does not match the current attempt, must be started again.
-- Rate-limited reads retry once automatically after the hinted wait (up to 60 seconds); writes always wait for a fresh human confirmation.
+- A sign-in in progress survives a desk restart for ten minutes. Restart the desk on the same port with the same vault. An expired flow needs a fresh sign-in.
+- The desk retries a throttled read once after a wait of up to 60 seconds. Longer waits, repeated throttling and writes require manual retry.
+- Use **Load more** for proposals, invitations and offers when Upwork provides another page. Expand **Raw data** to inspect the original response.
 - Every local API route rejects non-loopback `Host` and `Origin` headers through `proxy.ts`.
 
 ## Terms

@@ -18,6 +18,10 @@ Start here, then read the package in order.
 
 Continuous verification runs on GitHub Actions on every push and pull request (lint, typecheck, unit tests, build, and the fixture browser suite).
 
+The fixture suite runs the installed MCP client through a two-process OAuth sign-in and a stdio session. Both use temporary vaults. Only the separate smoke command uses your signed-in desk.
+
+Proposals and invitations accept a cursor. Offers use a page number. The dashboard refreshes the selected account and reads the balance from `data.connects.balance`.
+
 ## Package contents
 
 Included:

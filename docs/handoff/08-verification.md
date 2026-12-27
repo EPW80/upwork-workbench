@@ -26,7 +26,7 @@ Current tests cover OAuth state, confirm gates and preview retention, draft prom
 
 ## Production browser suite
 
-Run the build before `npm run test:e2e`. Leave loopback ports 3110 and 3911 free. Playwright launches the production desk with model keys disabled, an isolated temporary vault and a local MCP server. It exercises account switching, delayed responses, message and milestone reviews, pagination, draft edits, concurrent desk and bridge confirmations, rejection, uncertain delivery, finalization links and disconnect. It checks all API guards, validation and streaming headers.
+Run the build before `npm run test:e2e`. Leave loopback ports 3110 and 3911 free. Playwright launches the production desk with model keys disabled, an isolated temporary vault and a local MCP server. It exercises account switching, delayed responses, message and milestone reviews, pagination, draft edits, concurrent desk and bridge confirmations, rejection, uncertain delivery, finalization links and disconnect. It also checks HTTP 429 countdowns, manual writes, nested work records and account-scoped dashboard refresh. A stdio client discovers 17 tools and calls the four work reads. Two child processes start and finish one OAuth flow with a synthetic issuer and a real SDK exchange. No live authorization or model keys are required.
 
 ## Read-only smoke script
 

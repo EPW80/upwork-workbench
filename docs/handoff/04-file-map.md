@@ -7,7 +7,8 @@
 | `app/layout.tsx` | Fonts, metadata, global CSS |
 | `app/page.tsx` | Server load of session, dashboard, jobs |
 | `app/globals.css` | Desk layout and tokens |
-| `components/Workbench.tsx` | Client UI for every desk view |
+| `components/Workbench.tsx` | Coordinates account, desk and approval state |
+| `components/views/`, `components/shared/`, `components/hooks/` | Structured fields, reusable controls and view state |
 | `lib/ui-jobs.ts` | Normalize job lists; read job id, title, and search cursor from search rows or nested `find_jobs` get results |
 | `lib/config.ts` | Upwork URL, loopback host, port, cache TTL, upstream/model timeouts |
 | `lib/errors.ts` | Typed errors and their HTTP status mapping |
@@ -25,7 +26,8 @@
 | --- | --- |
 | `lib/mcp/session.ts` | Connect, OAuth, compact mode, `callUpwork` |
 | `lib/mcp/envelope.ts` | Build the `{ name, arguments }` sent to Upwork in full and compact mode |
-| `lib/mcp/oauth-provider.ts` | MCP OAuth client provider |
+| `lib/mcp/oauth-provider.ts` | MCP OAuth provider and token rotation |
+| `lib/mcp/bridge-tools.ts` | Read-only work tools |
 | `lib/mcp/vault.ts` | AES-256-GCM vault in `.data/` |
 | `lib/mcp/parse.ts` | Tool result, accounts, preview fields |
 | `lib/mcp/upwork.ts` | Freelancer operations used by the desk and bridge |

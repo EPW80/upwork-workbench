@@ -21,9 +21,9 @@ The desk and the HTTP bridge share one Node process and one in-memory Upwork ses
 1. `POST /api/oauth/start` calls `startOAuth()`.
 2. If the vault has tokens, the server reconnects.
 3. Otherwise the MCP client hits Upwork, gets `UnauthorizedError`, and returns an authorization URL.
-4. The browser goes to Upwork.
+4. The desk stores state, PKCE verifier and start time together in the encrypted vault before redirecting to Upwork.
 5. Upwork redirects to `/api/oauth/callback` with `code` and `state`.
-6. `finishOAuth()` checks state, calls `transport.finishAuth()`, then reconnects with tokens.
+6. `finishOAuth()` claims the matching flow once, checks its ten-minute lifetime, and calls `finishAuth()` on a fresh SDK transport. The SDK checks the issuer before exchanging the code. The desk reconnects with the resulting tokens.
 7. The desk loads accounts. Only `TALENT` and `FL_AGENCY` can be selected.
 
 OAuth uses PKCE, dynamic client registration, and `application_type: "native"`. See `lib/mcp/oauth-provider.ts`.

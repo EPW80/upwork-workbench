@@ -18,7 +18,7 @@ Do not change the callback to a public hostname without a new Upwork allowlist p
 
 `lib/mcp/vault.ts` stores client registration, tokens, discovery, OAuth state, and the selected account in `.data/vault.bin`, encrypted with AES-256-GCM. The key is `.data/vault.key`.
 
-Writes are serialized through an in-process queue and land atomically (temp file + rename), so concurrent token/state updates cannot drop fields or leave a half-written vault. A damaged key or undecryptable vault raises a clear error instead of silently overwriting the key or pretending the user is signed out. On POSIX the app enforces `0700` on its dedicated directory and `0600` on the key and vault, including existing files.
+The in-process queue and exclusive `vault.lock` cover the entire read, update and atomic rename. A separate `refresh.lock` covers the SDK token exchange. The owner checks current credentials and account selection before saving. Lock acquisition times out after ten seconds. A dead owner releases its claim through recovery on the next attempt. A damaged key or undecryptable vault raises a clear error instead of silently overwriting the key or pretending the user is signed out. On POSIX the app enforces `0700` on its dedicated directory and `0600` on the key and vault, including existing files.
 
 `WORKBENCH_DATA_DIR` must point to a dedicated temporary directory for tests; normal runs use `.data/` in the repo root.
 

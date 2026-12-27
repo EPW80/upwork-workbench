@@ -7,27 +7,27 @@
 - Compact-mode argument shapes are inferred from current Upwork MCP behavior. Recheck `callUpwork()` if tools start failing after an Upwork change.
 - Preview confirmation is per process. Restarting the desk or stdio bridge drops pending and uncertain entries. Check Upwork before creating replacements.
 - Dashboard and profile caches are per process and live for 15 minutes per selected account. `GET /api/dashboard?refresh=1` bypasses the cache.
-- Vault writes are serialized within one process (an in-process queue) and across processes (an exclusive `.data/vault.lock` created with `O_EXCL`, with bounded waiting and stale-lock recovery). The desk and stdio bridge can now share one vault safely, though using one process at a time is still kinder to Upwork's token rotation.
 - The desk UI and HTTP API keep writes behind confirmation; the MCP bridge still accepts `confirmed: true` from a host and relies on host approval.
 - A pending OAuth flow (state, PKCE verifier, timestamp) is stored in the encrypted vault and survives a desk restart, but only for ten minutes. Replayed, expired, and superseded callbacks are rejected.
 - Rate-limited reads are retried once by the browser after the hinted delay (at most 60 seconds); longer waits and all writes need a human to retry. Upwork writes are never replayed automatically.
-- Cover-letter drafting defaults to `claude-sonnet-5-6` and `gpt-5.4-mini` (overridable via `ANTHROPIC_MODEL` / `OPENAI_MODEL`) and retries one transient provider failure (429/5xx) with a bounded backoff.
+- Cover-letter drafting defaults to `claude-sonnet-5-6` and `gpt-5.4-mini` (overridable via `ANTHROPIC_MODEL` / `OPENAI_MODEL`) and retries one transient provider failure (429/5xx) with a bounded backoff. A provider delay above five seconds is returned to the user without an early retry.
+
+- The desk and stdio bridge coordinate vault writes and token refresh with separate exclusive lockfiles on one local filesystem. Do not share the directory between machines.
+- Proposals and invitations use cursor pagination. Offers use numbered pages. Load more appears only for a usable continuation. The fixture exercises multiple pages. Live lists may contain too few records to return a continuation.
 
 ## Gaps
 
-- No end-to-end test against live Upwork. `npm run smoke` is read-only and stops before any write.
+- Live OAuth consent and write outcomes require manual verification. `npm run smoke` is read-only and stops before any write.
 - Browser tests use a local MCP fixture. Live payloads and actual Upwork outcomes still require manual verification.
 - Drafting uses raw Anthropic and OpenAI HTTP calls, not a shared AI SDK.
 - Bridge writes stop at save, preview, and confirm. Other writes stay on the desk.
 - Port selection depends on `PORT` being visible to `lib/config.ts`. If the callback port is wrong, sign-in fails.
-- Work-list pagination (proposals, invitations, offers) is not enabled: the upstream cursor arguments for those list tools are not verified yet, so the desk renders each list in full.
 
 ## Safe next work
 
 1. Add a desk panel for bridge URL and stdio status after sign-in.
-2. Verify upstream cursor support for proposals, invitations, and offers, then add Load-more controls to those lists.
-3. Migrate drafting to a shared AI SDK.
-4. Persist the preview ledger so restarts do not drop pending confirmations.
+2. Migrate drafting to a shared AI SDK.
+3. Persist the preview ledger so restarts do not drop pending confirmations.
 
 ## Unsafe next work
 
