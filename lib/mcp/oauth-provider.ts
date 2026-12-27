@@ -8,10 +8,22 @@ import type {
 } from "@modelcontextprotocol/client";
 import { APP_NAME, oauthRedirectUrl } from "@/lib/config";
 import { createOAuthState } from "@/lib/security/oauth-state";
-import { readVault, updateVault } from "@/lib/mcp/vault";
+import { AuthError } from "@/lib/errors";
+import { readVault, updateVault, type VaultData } from "@/lib/mcp/vault";
 
 export class WorkbenchOAuthProvider implements OAuthClientProvider {
-  constructor(private readonly assertActive: () => void = () => {}) {}
+  constructor(
+    private readonly assertActive: () => void = () => {},
+    private verifier?: string,
+    private readonly redemption?: string,
+  ) {}
+
+  private check(vault: VaultData) {
+    this.assertActive();
+    if (this.redemption && vault.redeeming !== this.redemption) {
+      throw new AuthError("This sign-in was superseded. Start again.");
+    }
+  }
 
   authorizationUrl?: URL;
   lastState?: string;
@@ -36,10 +48,6 @@ export class WorkbenchOAuthProvider implements OAuthClientProvider {
   async state(): Promise<string> {
     const value = createOAuthState();
     this.lastState = value;
-    await updateVault((vault) => {
-      this.assertActive();
-      vault.oauthState = value;
-    });
     return value;
   }
 
@@ -63,7 +71,7 @@ export class WorkbenchOAuthProvider implements OAuthClientProvider {
   ): Promise<void> {
     const issuer = ctx?.issuer ?? clientInformation.issuer ?? "default";
     await updateVault((vault) => {
-      this.assertActive();
+      this.check(vault);
       vault.clients[issuer] = clientInformation;
     });
   }
@@ -85,7 +93,7 @@ export class WorkbenchOAuthProvider implements OAuthClientProvider {
     ctx?: OAuthClientInformationContext,
   ): Promise<void> {
     await updateVault((vault) => {
-      this.assertActive();
+      this.check(vault);
       vault.tokens = tokens;
       if (ctx?.issuer) vault.lastIssuer = ctx.issuer;
     });
@@ -96,23 +104,32 @@ export class WorkbenchOAuthProvider implements OAuthClientProvider {
   }
 
   async saveCodeVerifier(codeVerifier: string): Promise<void> {
+    this.verifier = codeVerifier;
+  }
+
+  async persistAttempt() {
+    const state = this.lastState;
+    const verifier = this.verifier;
+    if (!state || !verifier || this.authorizationUrl?.searchParams.get("state") !== state) {
+      throw new AuthError("Upwork did not return a complete sign-in attempt.");
+    }
     await updateVault((vault) => {
-      this.assertActive();
-      vault.codeVerifier = codeVerifier;
+      this.check(vault);
+      vault.redeeming = undefined;
+      vault.oauthState = state;
+      vault.codeVerifier = verifier;
+      vault.pendingAuth = { state, startedAt: Date.now() };
     });
   }
 
   async codeVerifier(): Promise<string> {
-    const vault = await readVault();
-    if (!vault.codeVerifier) {
-      throw new Error("Missing PKCE code verifier");
-    }
-    return vault.codeVerifier;
+    if (!this.verifier) throw new Error("Missing PKCE code verifier");
+    return this.verifier;
   }
 
   async saveDiscoveryState(state: OAuthDiscoveryState): Promise<void> {
     await updateVault((vault) => {
-      this.assertActive();
+      this.check(vault);
       vault.discovery = state;
     });
   }
@@ -126,16 +143,11 @@ export class WorkbenchOAuthProvider implements OAuthClientProvider {
     scope: "all" | "client" | "tokens" | "verifier" | "discovery",
   ): Promise<void> {
     await updateVault((vault) => {
-      this.assertActive();
+      this.check(vault);
       if (scope === "all" || scope === "tokens") vault.tokens = undefined;
       if (scope === "all" || scope === "client") vault.clients = {};
-      if (scope === "all" || scope === "verifier") vault.codeVerifier = undefined;
+      if (scope === "all" || scope === "verifier") this.verifier = undefined;
       if (scope === "all" || scope === "discovery") vault.discovery = undefined;
     });
   }
-}
-
-export async function storedOAuthState(): Promise<string | undefined> {
-  const vault = await readVault();
-  return vault.oauthState;
 }
