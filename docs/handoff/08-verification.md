@@ -48,7 +48,7 @@ It calls `GET /api/proposals/draft`, `GET /api/session`, and (when signed in wit
 6. Open a job. Confirm Connects, client rating, cover letter, bid, preview checkbox, and confirm checkbox.
 7. `GET /api/jobs` without a session should return `401`.
 
-A fake callback redirects to `/?auth_error=...`. The state mismatch check requires a sign-in in progress.
+A fake callback redirects to `/?auth_error=...`. A callback whose state does not match the pending attempt is rejected; a pending sign-in older than ten minutes must be started again.
 
 ## Bridge smoke test
 

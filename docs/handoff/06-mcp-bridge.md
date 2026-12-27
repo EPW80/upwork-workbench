@@ -25,6 +25,10 @@ stdio logs to stderr. stdout is the JSON-RPC channel.
 | `get_profile` | No | |
 | `list_proposals` | No | |
 | `list_invitations` | No | |
+| `list_offers` | No | Read-only. Accepting an offer stays on the desk |
+| `list_contracts` | No | Read-only |
+| `list_milestones` | No | `contractId`. Submitting a milestone stays on the desk |
+| `get_messages` | No | `roomId`. Sending a message stays on the desk |
 | `prepare_proposal` | No | Job, profile, invitations, proposals |
 | `draft_cover_letter` | No | Needs a model key. Never submits |
 | `save_job` | Yes | `confirmed` must be true |
