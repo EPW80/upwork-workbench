@@ -16,6 +16,8 @@ Start here, then read the package in order.
 | [docs/handoff/08-verification.md](docs/handoff/08-verification.md) | Commands and expected results |
 | [docs/handoff/09-known-limits.md](docs/handoff/09-known-limits.md) | Constraints and unfinished work |
 
+Continuous verification runs on GitHub Actions on every push and pull request (lint, typecheck, unit tests, build, and the fixture browser suite).
+
 ## Package contents
 
 Included:

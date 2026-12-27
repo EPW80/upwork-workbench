@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import { APP_NAME, APP_VERSION, UPWORK_MCP_URL } from "@/lib/config";
 import { draftCoverLetter, draftingAvailability } from "@/lib/ai/draft";
+import { registerWorkReadTools } from "@/lib/mcp/bridge-tools";
 import {
   confirmPendingPreview,
   getDashboard,
@@ -318,6 +319,9 @@ export function createWorkbenchServer(): McpServer {
       ],
     }),
   );
+
+  // Read-only work data for agents; writes stay on the desk.
+  registerWorkReadTools(server);
 
   return server;
 }
