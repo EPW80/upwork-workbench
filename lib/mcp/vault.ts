@@ -2,8 +2,8 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import {
   chmod,
   lstat,
+  link,
   mkdir,
-  open,
   readFile,
   rename,
   unlink,
@@ -173,7 +173,7 @@ export async function readVault(): Promise<VaultData> {
   }
 }
 
-export async function writeVault(data: VaultData): Promise<void> {
+async function writeVault(data: VaultData): Promise<void> {
   const key = await loadKey(true);
   const blob = encrypt(key, JSON.stringify(data));
   const target = vaultPath();
@@ -189,67 +189,69 @@ const globalVault = globalThis as typeof globalThis & {
   __upworkWorkbenchVaultQueue?: Promise<unknown>;
 };
 
-// The desk process and the stdio bridge process can both refresh tokens
-// against the same vault directory. In-process queueing cannot see the other
-// process, so every read-modify-write cycle also takes an exclusive lockfile
-// created with O_EXCL. The lock is bounded and self-healing: a crashed or
-// wedged holder leaves a lock file behind only until its staleness window
-// passes, after which the next writer removes and replaces it.
-const LOCK_TIMEOUT_MS = 10_000;
-const LOCK_STALE_MS = 30_000;
-const LOCK_POLL_MS = 50;
-
-function lockPath(): string {
-  return path.join(dataDir(), "vault.lock");
-}
-
-async function acquireVaultLock(): Promise<void> {
-  await ensureDir();
-  const target = lockPath();
-  const deadline = Date.now() + LOCK_TIMEOUT_MS;
-  for (;;) {
+// Only a dead owner can lose its lock. A slow refresh may legitimately
+// outlive the wait budget of a second caller.
+async function recoverLock(target: string) {
+  const info = await lstat(target);
+  const owner = await readFile(target, "utf8");
+  const pid = Number(owner.split(":")[0]);
+  if (Number.isSafeInteger(pid) && pid > 0) {
     try {
-      const handle = await open(target, "wx");
-      await handle.write(`${process.pid}:${Date.now()}`);
-      await handle.close();
+      process.kill(pid, 0);
       return;
     } catch (error) {
-      if (errno(error) !== "EEXIST") {
-        throw new VaultError(
-          "The local vault could not be locked. Check .data/ permissions.",
-        );
-      }
+      if (errno(error) !== "ESRCH") return;
     }
-    try {
-      const info = await lstat(target);
-      if (Date.now() - info.mtimeMs >= LOCK_STALE_MS) {
-        // Abandoned lock: the holder crashed or was killed mid-write. The
-        // vault itself stays consistent because writes use a rename.
-        await unlink(target).catch(() => undefined);
-      }
-    } catch {
-      // The holder released between our failed open and this stat.
-    }
-    if (Date.now() > deadline) {
-      throw new VaultError(
-        "The local vault is busy. Close the other workbench process, then try again.",
-      );
-    }
-    await new Promise((resolve) => setTimeout(resolve, LOCK_POLL_MS));
+  } else if (Date.now() - info.mtimeMs < 30_000) {
+    return;
+  }
+  // Elect one reaper per abandoned inode. A concurrent waiter must never
+  // unlink the successor that acquired the path after our initial read.
+  const guard = target + ".reap." + info.ino;
+  await link(target, guard);
+  try {
+    if ((await lstat(guard)).ino === info.ino &&
+        (await readFile(target, "utf8")) === owner) await unlink(target);
+  } finally {
+    await unlink(guard);
   }
 }
 
-async function releaseVaultLock(): Promise<void> {
-  await unlink(lockPath()).catch(() => undefined);
-}
-
-async function withVaultLock<T>(work: () => Promise<T>): Promise<T> {
-  await acquireVaultLock();
+async function withFileLock<T>(name: string, work: () => Promise<T>): Promise<T> {
+  await ensureDir();
+  const target = path.join(dataDir(), name);
+  const owner = process.pid + ":" + randomBytes(16).toString("hex");
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    try {
+      await writeFile(target, owner, { flag: "wx", mode: 0o600 });
+      break;
+    } catch (error) {
+      if (errno(error) !== "EEXIST") throw new VaultError("Could not lock the local vault.");
+    }
+    if (Date.now() >= deadline) throw new VaultError("The local vault is busy. Try again.");
+    try {
+      await recoverLock(target);
+    } catch (error) {
+      if (!["ENOENT", "EEXIST"].includes(errno(error) ?? "")) {
+        throw new VaultError("Could not recover the local vault lock.");
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
   try {
     return await work();
   } finally {
-    await releaseVaultLock();
+    if (await readFile(target, "utf8").catch(() => "") === owner) await unlink(target);
   }
+}
+
+function withVaultLock<T>(work: () => Promise<T>) {
+  return withFileLock("vault.lock", work);
+}
+
+export function withRefreshLock<T>(work: () => Promise<T>) {
+  return withFileLock("refresh.lock", work);
 }
 
 function enqueue<T>(work: () => Promise<T>): Promise<T> {
