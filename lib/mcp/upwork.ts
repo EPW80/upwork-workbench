@@ -429,7 +429,7 @@ export async function respondToOffer(input: {
 }
 
 export async function listContracts() {
-  return (await callUpwork("list_contracts", { action: "list" })).data;
+  return (await callUpwork("list_contracts", { action: "search" })).data;
 }
 
 export async function listMilestones(contractId?: string) {
@@ -469,13 +469,12 @@ export async function submitMilestone(input: {
 
 export async function getMessages(roomId?: string) {
   if (!roomId) {
-    return (await callUpwork("get_messages", { action: "list" })).data;
+    return (await callUpwork("get_messages", { action: "list_rooms" })).data;
   }
   return (
     await callUpwork("get_messages", {
-      action: "get",
+      action: "list_messages",
       room_id: roomId,
-      id: roomId,
     })
   ).data;
 }

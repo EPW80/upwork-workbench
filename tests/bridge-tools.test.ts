@@ -90,7 +90,7 @@ describe("MCP bridge read tools", () => {
     await client.callTool({ name: "list_contracts", arguments: {} });
     expect(mocks.callUpwork).toHaveBeenCalledWith(
       "list_contracts",
-      { action: "list" },
+      { action: "search" },
     );
 
     mocks.callUpwork.mockResolvedValue({ data: { milestones: [] } });
@@ -117,7 +117,7 @@ describe("MCP bridge read tools", () => {
 
     expect(mocks.callUpwork).toHaveBeenCalledWith(
       "get_messages",
-      { action: "get", room_id: "room_1", id: "room_1" },
+      { action: "list_messages", room_id: "room_1" },
     );
     const text = (result.content as Array<{ type: string; text?: string }>)[0]
       .text;
