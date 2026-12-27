@@ -34,6 +34,7 @@ describe("HTTP error mapping", () => {
     const mapped = toErrorResponse(new RateLimitError("slow down", 12));
     expect(mapped.status).toBe(429);
     expect(mapped.headers?.["Retry-After"]).toBe("12");
+    expect(mapped.body.retryAfterSeconds).toBe(12);
   });
 
   it("reports uncertain delivery with verification details and still uses 502", () => {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { firstArray, isRecord, pickNumber, pickString } from "@/lib/json";
 import { extractPreview, upworkFinalizeUrl } from "@/lib/mcp/parse";
 import { UNCERTAIN_SUBMISSION_MESSAGE } from "@/lib/security/confirm-gate";
@@ -46,6 +46,7 @@ class ApiError extends Error {
     readonly status: number,
     readonly verificationUrl?: string,
     readonly previewState?: string,
+    readonly retryAfterSeconds?: number,
   ) {
     super(message);
     this.name = "ApiError";
@@ -75,6 +76,7 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
           error?: string;
           verificationUrl?: string;
           previewState?: string;
+          retryAfterSeconds?: number;
         })
       | undefined;
     throw new ApiError(
@@ -82,6 +84,7 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
       response.status,
       payload?.verificationUrl,
       payload?.previewState,
+      payload?.retryAfterSeconds,
     );
   }
   if (!isRecord(data)) {
@@ -214,6 +217,10 @@ export function Workbench({
   const [replacementVerified, setReplacementVerified] = useState(false);
   const [verificationUrl, setVerificationUrl] = useState("");
   const [writeFinalizeUrl, setWriteFinalizeUrl] = useState<string>();
+  const [rateLimit, setRateLimit] = useState<{
+    remaining: number;
+    auto: boolean;
+  } | null>(null);
   const [selectedItem, setSelectedItem] = useState<Record<
     string,
     unknown
@@ -230,13 +237,60 @@ export function Workbench({
   const jobRequest = useRef(0);
   const viewRequest = useRef(0);
   const writing = useRef(false);
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const submittedSearch = useRef<{
     mode: "smart_search" | "search" | "most_recent";
     query: string;
   }>({ mode: "smart_search", query: "" });
 
+  function clearRateLimitRetry() {
+    if (retryTimer.current) {
+      clearTimeout(retryTimer.current);
+      retryTimer.current = null;
+    }
+    setRateLimit(null);
+  }
+
+  // Show a countdown after a 429 and, for reads only, retry the same request
+  // exactly once when the wait is short. Writes always wait for a human.
+  function scheduleRateLimitRecovery(
+    error: unknown,
+    retry?: () => void,
+  ): boolean {
+    if (!(error instanceof ApiError) || error.status !== 429) return false;
+    const seconds =
+      error.retryAfterSeconds && error.retryAfterSeconds > 0
+        ? error.retryAfterSeconds
+        : 30;
+    const auto = Boolean(retry) && seconds <= 60;
+    clearRateLimitRetry();
+    setRateLimit({ remaining: seconds, auto });
+    setError("");
+    retryTimer.current = setTimeout(() => {
+      retryTimer.current = null;
+      setRateLimit(null);
+      retry?.();
+    }, seconds * 1000);
+    return true;
+  }
+
+  // Drive the countdown text while a rate limit is showing.
+  const rateLimited = rateLimit !== null;
+  useEffect(() => {
+    if (!rateLimited) return;
+    const id = setInterval(() => {
+      setRateLimit((current) =>
+        current && current.remaining > 1
+          ? { ...current, remaining: current.remaining - 1 }
+          : current,
+      );
+    }, 1000);
+    return () => clearInterval(id);
+  }, [rateLimited]);
+
   function resetAccountState() {
     accountGeneration.current += 1;
+    clearRateLimitRetry();
     milestoneRequest.current += 1;
     roomRequest.current += 1;
     searchRequest.current += 1;
@@ -339,6 +393,9 @@ export function Workbench({
       return result;
     } catch (err) {
       if (generation === accountGeneration.current) {
+        // A rate-limited write is never replayed automatically; the countdown
+        // gates a fresh human confirmation.
+        if (scheduleRateLimitRecovery(err)) return undefined;
         if (
           !onError &&
           err instanceof ApiError &&
@@ -375,6 +432,7 @@ export function Workbench({
       setView("jobs");
     } catch (err) {
       if (generation === accountGeneration.current) {
+        if (scheduleRateLimitRecovery(err, () => void loadDesk())) return;
         setError(
           err instanceof Error ? err.message : "Could not load the desk",
         );
@@ -448,6 +506,8 @@ export function Workbench({
   ) {
     const generation = accountGeneration.current;
     const request = ++searchRequest.current;
+    // A new search supersedes any pending automatic retry.
+    clearRateLimitRetry();
     const submitted = options?.more ? submittedSearch.current : { mode, query };
     if (!options?.more) submittedSearch.current = submitted;
     setBusy(true);
@@ -498,6 +558,13 @@ export function Workbench({
         generation === accountGeneration.current &&
         request === searchRequest.current
       ) {
+        if (
+          scheduleRateLimitRecovery(err, () =>
+            void runSearch(submitted.mode, options),
+          )
+        ) {
+          return;
+        }
         setError(err instanceof Error ? err.message : "Search failed");
       }
     } finally {
@@ -562,6 +629,13 @@ export function Workbench({
         generation === accountGeneration.current &&
         request === jobRequest.current
       ) {
+        if (
+          scheduleRateLimitRecovery(err, () =>
+            openJob(job).then(() => undefined),
+          )
+        ) {
+          return;
+        }
         setError(err instanceof Error ? err.message : "Could not open job");
         setJobDetail(job);
       }
@@ -578,6 +652,8 @@ export function Workbench({
   async function loadView(next: View) {
     const generation = accountGeneration.current;
     const request = ++viewRequest.current;
+    // A new view supersedes any pending automatic retry.
+    clearRateLimitRetry();
     roomRequest.current += 1;
     setView(next);
     setError("");
@@ -639,6 +715,7 @@ export function Workbench({
         generation === accountGeneration.current &&
         request === viewRequest.current
       ) {
+        if (scheduleRateLimitRecovery(err, () => void loadView(next))) return;
         setError(
           err instanceof Error ? err.message : "Could not load that view",
         );
@@ -662,6 +739,11 @@ export function Workbench({
       if (request === viewRequest.current) setWorkItems(payload);
     } catch (err) {
       if (request === viewRequest.current) {
+        if (
+          scheduleRateLimitRecovery(err, () => void refreshWorkList(target))
+        ) {
+          return;
+        }
         setError(
           err instanceof Error ? err.message : "Could not refresh the list",
         );
@@ -679,6 +761,11 @@ export function Workbench({
       if (request === milestoneRequest.current) setMilestones(payload.items);
     } catch (err) {
       if (request === milestoneRequest.current) {
+        if (
+          scheduleRateLimitRecovery(err, () => void refreshMilestones(contractId))
+        ) {
+          return;
+        }
         setError(
           err instanceof Error ? err.message : "Could not load milestones",
         );
@@ -706,6 +793,11 @@ export function Workbench({
         generation === accountGeneration.current &&
         request === roomRequest.current
       ) {
+        if (
+          scheduleRateLimitRecovery(err, () => void loadRoomMessages(id))
+        ) {
+          return;
+        }
         setError(
           err instanceof Error ? err.message : "Could not load messages",
         );
@@ -1320,6 +1412,14 @@ export function Workbench({
               </button>
             </div>
             {busy ? <p className="help">Working…</p> : null}
+            {rateLimit ? (
+              <div className="notice" role="status">
+                Upwork rate limit reached.{" "}
+                {rateLimit.auto
+                  ? `Retrying in ${rateLimit.remaining}s…`
+                  : `Wait about ${rateLimit.remaining}s, then try again.`}
+              </div>
+            ) : null}
             {notice ? <div className="notice">{notice}</div> : null}
             {error ? <div className="error">{error}</div> : null}
             {writeFinalizeUrl ? (
