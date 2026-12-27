@@ -182,3 +182,17 @@ describe("cover letter drafting flow", () => {
     ).rejects.toThrow(/HTTP 502/);
   });
 });
+
+for (const provider of ["openai", "anthropic"]) {
+  it.each([400, 401, 429])("reports " + provider + " HTTP %i without early retries or keys", async status => {
+    process.env.OPENAI_API_KEY = "test-key";
+    const fetchMock = vi.fn().mockResolvedValue(new Response(
+      JSON.stringify({ error: { message: "Please wait test-key" } }),
+      { status, headers: { "retry-after": "60" } },
+    ));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(draftCoverLetter({ jobId: "2135553798407415971", provider }))
+      .rejects.toThrow("Please wait [redacted]");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+}

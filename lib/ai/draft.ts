@@ -55,15 +55,16 @@ async function fetchOnce(
 
 // Transient provider conditions worth one retry. Authentication and
 // validation failures are definitive and must surface immediately.
-const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504, 529]);
-const MIN_BACKOFF_MS = 1_000;
-const MAX_BACKOFF_MS = 5_000;
-
-function backoffMsFrom(response: Response): number {
-  const hint = Number(response.headers.get("retry-after"));
-  const hinted =
-    Number.isFinite(hint) && hint > 0 ? hint * 1_000 : MIN_BACKOFF_MS;
-  return Math.min(hinted, MAX_BACKOFF_MS);
+function backoffMsFrom(response: Response): number | undefined {
+  if (response.status !== 429 && response.status < 500) return;
+  const hint = response.headers.get("retry-after");
+  if (!hint) return 1000;
+  const delay = Number.isFinite(Number(hint))
+    ? Number(hint) * 1000
+    : Date.parse(hint) - Date.now();
+  // A long provider cooldown exceeds the interactive retry budget.
+  if (delay > 5000) return;
+  return Number.isFinite(delay) ? Math.max(1000, delay) : 1000;
 }
 
 async function postJson(
@@ -72,10 +73,10 @@ async function postJson(
   providerLabel: string,
 ): Promise<ModelReply> {
   let response = await fetchOnce(url, init, providerLabel);
-  if (RETRYABLE_STATUS.has(response.status)) {
-    await new Promise((resolve) =>
-      setTimeout(resolve, backoffMsFrom(response)),
-    );
+  const delay = backoffMsFrom(response);
+  if (delay !== undefined) {
+    await response.body?.cancel();
+    await new Promise((resolve) => setTimeout(resolve, delay));
     response = await fetchOnce(url, init, providerLabel);
   }
 
@@ -97,7 +98,11 @@ async function postJson(
 function errorMessageFrom(payload: unknown): string | undefined {
   if (!isRecord(payload)) return undefined;
   const nested = isRecord(payload.error) ? payload.error : undefined;
-  return pickString(nested, ["message"]) ?? pickString(payload, ["error"]);
+  let message = pickString(nested, ["message"]) ?? pickString(payload, ["error", "message"]);
+  for (const key of [process.env.OPENAI_API_KEY, process.env.ANTHROPIC_API_KEY]) {
+    if (key) message = message?.replaceAll(key, "[redacted]");
+  }
+  return message;
 }
 
 async function completeAnthropic(prompt: string): Promise<string> {
