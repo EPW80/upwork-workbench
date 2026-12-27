@@ -13,8 +13,8 @@ import {
 export type { DraftProvider, DraftingAvailability };
 export { buildDraftPrompt, resolveDraftProvider, stripDraftFences };
 
-const DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-4-20250514";
-const DEFAULT_OPENAI_MODEL = "gpt-4";
+const DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-5-6";
+const DEFAULT_OPENAI_MODEL = "gpt-5.4-mini";
 
 export function draftingAvailability(): DraftingAvailability {
   return {
@@ -30,14 +30,13 @@ type ModelReply = {
   raw: string;
 };
 
-async function postJson(
+async function fetchOnce(
   url: string,
   init: RequestInit,
   providerLabel: string,
-): Promise<ModelReply> {
-  let response: Response;
+): Promise<Response> {
   try {
-    response = await fetch(url, {
+    return await fetch(url, {
       ...init,
       signal: AbortSignal.timeout(MODEL_TIMEOUT_MS),
     });
@@ -51,6 +50,33 @@ async function postJson(
     throw new Error(
       `Could not reach ${providerLabel}. Check your connection and API key.`,
     );
+  }
+}
+
+// Transient provider conditions worth one retry. Authentication and
+// validation failures are definitive and must surface immediately.
+const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504, 529]);
+const MIN_BACKOFF_MS = 1_000;
+const MAX_BACKOFF_MS = 5_000;
+
+function backoffMsFrom(response: Response): number {
+  const hint = Number(response.headers.get("retry-after"));
+  const hinted =
+    Number.isFinite(hint) && hint > 0 ? hint * 1_000 : MIN_BACKOFF_MS;
+  return Math.min(hinted, MAX_BACKOFF_MS);
+}
+
+async function postJson(
+  url: string,
+  init: RequestInit,
+  providerLabel: string,
+): Promise<ModelReply> {
+  let response = await fetchOnce(url, init, providerLabel);
+  if (RETRYABLE_STATUS.has(response.status)) {
+    await new Promise((resolve) =>
+      setTimeout(resolve, backoffMsFrom(response)),
+    );
+    response = await fetchOnce(url, init, providerLabel);
   }
 
   let raw = "";
