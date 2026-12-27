@@ -12,7 +12,7 @@ export async function GET(request: Request) {
     const url = new URL(request.url);
     const job = url.searchParams.get("job");
     if (job) return jsonOk(await prepareProposal(job));
-    return jsonOk({ proposals: await listProposals() });
+    return jsonOk({ proposals: await listProposals(url.searchParams.get("cursor") ?? undefined) });
   } catch (error) {
     return jsonError(error);
   }

@@ -137,17 +137,19 @@ export function createWorkbenchServer(): McpServer {
   server.registerTool(
     "list_proposals",
     {
+      inputSchema: z.object({ cursor: z.string().min(1).optional() }),
       description: "List the freelancer's submitted proposals.",
     },
-    async () => runTool(() => listProposals()),
+    async ({ cursor }) => runTool(() => listProposals(cursor)),
   );
 
   server.registerTool(
     "list_invitations",
     {
+      inputSchema: z.object({ cursor: z.string().min(1).optional() }),
       description: "List open Upwork invitations.",
     },
-    async () => runTool(() => listInvitations()),
+    async ({ cursor }) => runTool(() => listInvitations(cursor)),
   );
 
   server.registerTool(

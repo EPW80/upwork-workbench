@@ -16,7 +16,10 @@ export async function GET(request: Request) {
   try {
     const url = new URL(request.url);
     const view = url.searchParams.get("view") ?? "invitations";
-    if (view === "offers") return jsonOk({ items: await listOffers() });
+    if (view === "offers") {
+      const page = url.searchParams.get("page");
+      return jsonOk({ items: await listOffers(page === null ? undefined : Number(page)) });
+    }
     if (view === "contracts") return jsonOk({ items: await listContracts() });
     if (view === "milestones") {
       return jsonOk({
@@ -28,7 +31,7 @@ export async function GET(request: Request) {
         items: await getMessages(url.searchParams.get("roomId") ?? undefined),
       });
     }
-    return jsonOk({ items: await listInvitations() });
+    return jsonOk({ items: await listInvitations(url.searchParams.get("cursor") ?? undefined) });
   } catch (error) {
     return jsonError(error);
   }

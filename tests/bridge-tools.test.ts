@@ -149,3 +149,17 @@ describe("MCP bridge read tools", () => {
     expect(text).toContain("Select a freelancer account first.");
   });
 });
+
+it("passes only supported continuation arguments to Upwork", async () => {
+  mocks.callUpwork.mockResolvedValue({ data: {} });
+  await client.callTool({ name: "list_offers", arguments: { page: 2 } });
+  expect(mocks.callUpwork).toHaveBeenCalledWith("list_offers", { action: "list", page: 2 });
+  for (const name of ["list_proposals", "list_invitations"]) {
+    await client.callTool({ name, arguments: { cursor: "next" } });
+    expect(mocks.callUpwork).toHaveBeenLastCalledWith("list_freelancer_proposals", {
+      action: name === "list_proposals" ? "list" : "invitations", cursor: "next",
+    });
+  }
+  expect((await client.callTool({ name: "list_offers", arguments: { page: -1 } })).isError).toBe(true);
+  expect(mocks.callUpwork).toHaveBeenCalledTimes(3);
+});

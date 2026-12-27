@@ -169,7 +169,7 @@ export function createFakeUpwork(port: number) {
           };
         }
       } else if (name === "get_freelancer_dashboard") {
-        data = { connects: account === "org_a" ? 12 : 34 };
+        data = { data: { connects: { balance: account === "org_a" ? 12 : 34 } } };
       } else if (name === "get_messages") {
         data = values.room_id
           ? {
@@ -194,21 +194,28 @@ export function createFakeUpwork(port: number) {
           skills: [{ prettyName: "TypeScript" }],
         } };
       } else if (name === "list_freelancer_proposals" && values.action === "list") {
-        data = { data: { vendorProposals: { edges: [{ node: {
+        data = values.cursor === "p+2" ? {
+          proposals: [{ id: "p1", title: "Repeated proposal" }, { id: "p2", title: "Second proposal" }],
+        } : { next_cursor: "p+2", data: { vendorProposals: { edges: [{ node: {
           id: "p1", marketplaceJobPosting: { content: { title: "Local proposal" } },
           status: { status_label: "Submitted" }, terms: { chargeRate: { displayValue: "$25/hr" } },
         } }] } } };
       } else if (name === "list_offers") {
-        data = { offers: [{ offer_id: "offer_1", title: "Local offer" }] };
+        data = values.page === 2 ? {
+          offers: [{ id: "offer_1", title: "Repeated offer" }, { id: "offer_2", title: "Second offer" }],
+        } : { next_page: 2, data: { offersByAttribute: {
+          offers: [{ offer_id: "offer_1", title: "Local offer" }],
+        } } };
       } else if (
         name === "list_freelancer_proposals" &&
         values.action === "invitations"
       ) {
-        data = {
-          invitations: [
-            { invitation_id: "invite_1", title: "Local invitation" },
-          ],
-        };
+        data = values.cursor === "i2" ? {
+          invitations: [{ id: "invite_1", title: "Repeated invitation" }, { id: "invite_2", title: "Second invitation" }],
+        } : { data: {
+          pageInfo: { hasNextPage: true, endCursor: "i2" },
+          invitations: [{ id: "invite_1", jobPosting: { title: "Local invitation" } }],
+        } };
       } else if (name === "list_contracts") {
         data = {
           contracts: [{ contract_id: "contract_1", title: "Local contract" }],

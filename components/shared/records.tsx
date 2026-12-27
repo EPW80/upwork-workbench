@@ -18,6 +18,16 @@ export function displayValue(value: unknown) {
 export function itemRows(payload: unknown): Record<string, unknown>[] {
   if (Array.isArray(payload)) return payload.filter(isRecord);
   if (!isRecord(payload)) return [];
+  if (Array.isArray(payload.pages)) {
+    const seen = new Set<string>();
+    return payload.pages.flatMap(itemRows).filter(row => {
+      const id = itemId(row);
+      if (!id) return true;
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+  }
   for (const key of [
     "invitations", "offers", "contracts", "milestones", "proposals", "rooms",
     "messages", "stories", "results", "items", "data", "vendorProposals",

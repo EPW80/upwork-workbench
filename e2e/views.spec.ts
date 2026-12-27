@@ -17,3 +17,20 @@ test("profile and proposals render nested fields with raw data collapsed", async
   await panel.getByText("Raw list data").click();
   await expect(panel.locator("pre").first()).toContainText("vendorProposals");
 });
+
+for (const view of ["Proposals", "Invitations", "Offers"]) {
+  test(view + " append one unique page and stop", async ({ page }) => {
+    const name = view.toLowerCase();
+    const item = name.slice(0, -1);
+    await page.getByRole("button", { name: view, exact: true }).click();
+    const more = page.getByRole("button", { name: "Load more " + name });
+    await more.click();
+    await expect(page.getByRole("button", { name: new RegExp("Second " + item) })).toBeVisible();
+    await expect(page.locator(".job-item")).toHaveCount(2);
+    await expect(more).toHaveCount(0);
+    await page.getByRole("button", { name: "Matched jobs" }).click();
+    await page.getByRole("button", { name: view, exact: true }).click();
+    await expect(page.locator(".job-item")).toHaveCount(1);
+    await expect(more).toBeVisible();
+  });
+}

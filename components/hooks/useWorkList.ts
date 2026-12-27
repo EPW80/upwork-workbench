@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { jobRows } from "@/lib/ui-jobs";
-import { itemId, itemRows } from "@/components/shared/records";
+import { itemId, itemRows, record } from "@/components/shared/records";
 import type { JobSearch } from "@/components/hooks/useJobSearch";
 import type { View, WorkbenchSession } from "@/components/hooks/useWorkbenchSession";
 
@@ -13,13 +13,35 @@ type WorkListOptions = {
   resetMessageDrafts: () => void;
 };
 
+function continuation(view: View, response: unknown) {
+  const wrapper = record(response);
+  const result = record(wrapper.proposals ?? wrapper.items);
+  if (result.hasMore === false) return;
+  if (view === "offers") {
+    const page = Number(result.next_page);
+    if (Number.isSafeInteger(page) && page > 1) return "/api/work?view=offers&page=" + page;
+  }
+  if (view !== "invitations" && view !== "proposals") return;
+  const data = record(result.data);
+  const info = record(record(data.vendorProposals).pageInfo ?? data.pageInfo ?? result.pageInfo);
+  if (info.hasNextPage === false) return;
+  const cursor = result.next_cursor ?? info.endCursor;
+  if (typeof cursor !== "string" || !cursor.trim()) return;
+  const prefix = view === "proposals" ? "/api/proposals?" : "/api/work?view=invitations&";
+  return prefix + new URLSearchParams({ cursor });
+}
+
 export function useWorkList({
   session,
   search,
   clearDraft,
   resetMessageDrafts,
 }: WorkListOptions) {
-  const [workItems, setWorkItems] = useState<unknown>(null);
+  const [pages, setPages] = useState<unknown[]>([]);
+  const workItems = useMemo(() => pages.length > 1 ? { pages } : pages[0] ?? null, [pages]);
+  const candidate = continuation(session.view, pages.at(-1));
+  const nextPage = candidate && !pages.slice(0, -1).some(page =>
+    continuation(session.view, page) === candidate) ? candidate : undefined;
   const [profile, setProfile] = useState<unknown>(null);
   const [selectedItem, setSelectedItem] = useState<Record<
     string,
@@ -34,6 +56,23 @@ export function useWorkList({
 
   const workRows = useMemo(() => itemRows(workItems), [workItems]);
 
+  async function loadMore() {
+    if (!nextPage || session.busy) return;
+    const request = ++viewRequest.current;
+    session.setBusy(true);
+    session.setError("");
+    try {
+      const payload = await session.api(nextPage);
+      if (viewRequest.current === request) setPages(previous => [...previous, payload]);
+    } catch (error) {
+      if (viewRequest.current === request) {
+        session.setError(error instanceof Error ? error.message : "Could not load more items.");
+      }
+    } finally {
+      if (viewRequest.current === request) session.setBusy(false);
+    }
+  }
+
   async function loadView(next: View) {
     const generation = session.accountGeneration.current;
     const request = ++viewRequest.current;
@@ -47,7 +86,7 @@ export function useWorkList({
     search.setSelectedJob(null);
     search.setJobDetail(null);
     clearDraft();
-    setWorkItems(null);
+    setPages([]);
     resetMessageDrafts();
     milestoneRequest.current += 1;
     setMilestones(null);
@@ -91,7 +130,7 @@ export function useWorkList({
         next === "contracts" ||
         next === "messages"
       ) {
-        setWorkItems(payload);
+        setPages([payload]);
       }
     } catch (err) {
       if (
@@ -113,12 +152,13 @@ export function useWorkList({
   }
 
   async function refreshWorkList(target: View) {
-    const request = viewRequest.current;
+    if (session.view !== target) return;
+    const request = ++viewRequest.current;
     try {
       const payload = await session.api(
         target === "proposals" ? "/api/proposals" : `/api/work?view=${target}`,
       );
-      if (request === viewRequest.current) setWorkItems(payload);
+      if (request === viewRequest.current) setPages([payload]);
     } catch (err) {
       if (request === viewRequest.current) {
         session.setError(
@@ -207,7 +247,7 @@ export function useWorkList({
     roomRequest.current += 1;
     milestoneRequest.current += 1;
     viewRequest.current += 1;
-    setWorkItems(null);
+    setPages([]);
     setProfile(null);
     setSelectedItem(null);
     setMilestones(null);
@@ -217,7 +257,8 @@ export function useWorkList({
 
   return {
     workItems,
-    setWorkItems,
+    nextPage,
+    loadMore,
     workRows,
     profile,
     setProfile,

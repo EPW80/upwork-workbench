@@ -41,11 +41,12 @@ export function registerWorkReadTools(server: McpServer): void {
   server.registerTool(
     "list_offers",
     {
+      inputSchema: z.object({ page: z.number().int().positive().optional() }),
       description:
         "List offers for the selected freelancer account. Read-only; accepting or declining an offer stays on the workbench desk.",
       annotations: { readOnlyHint: true, destructiveHint: false },
     },
-    async () => runTool(() => listOffers()),
+    async ({ page }) => runTool(() => listOffers(page)),
   );
 
   server.registerTool(
