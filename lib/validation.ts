@@ -24,7 +24,12 @@ export const proposalSchema = z.discriminatedUnion("intent", [
     jobId: id("Job id"),
     coverLetter: z.string(),
     chargedAmount: bid,
-    screeningAnswers: z.unknown().optional(),
+    screeningAnswers: z
+      .array(z.object({ question: z.string(), answer: z.string() }))
+      .optional(),
+    attachments: z.array(z.string()).max(10).optional(),
+    portfolioProjectIds: z.array(z.string()).max(4).optional(),
+    boostConnects: z.number().int().positive().optional(),
   }),
   z.object({
     ...base,

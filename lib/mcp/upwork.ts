@@ -290,11 +290,21 @@ function rememberIfPreview(
   return { data, preview: extracted };
 }
 
+export type ScreeningAnswer = { question: string; answer: string };
+
+function nonEmptyIds(ids: string[] | undefined): string[] | undefined {
+  const kept = ids?.map((id) => id.trim()).filter(Boolean);
+  return kept && kept.length > 0 ? kept : undefined;
+}
+
 export async function previewProposal(input: {
   jobId: string;
   coverLetter: string;
   chargedAmount: number;
-  screeningAnswers?: unknown;
+  screeningAnswers?: ScreeningAnswer[];
+  attachments?: string[];
+  portfolioProjectIds?: string[];
+  boostConnects?: number;
   confirmed?: unknown;
   accountId?: string;
   replacementVerified?: boolean;
@@ -308,20 +318,40 @@ export async function previewProposal(input: {
   if (!Number.isFinite(input.chargedAmount) || input.chargedAmount <= 0) {
     throw new ValidationError("Enter the bid amount you want to submit.");
   }
+  if (
+    input.boostConnects !== undefined &&
+    (!Number.isInteger(input.boostConnects) || input.boostConnects < 1)
+  ) {
+    throw new ValidationError("A boost must be a whole number of Connects.");
+  }
 
   const account = await accountForWrite(input.accountId);
   const target = `proposal:${input.jobId}`;
   const ledger = previewLedger();
   ledger.checkReplacement(account, target, input.replacementVerified);
+  // Upwork ignores parameter names it does not recognise, so a misspelled key
+  // succeeds without sending its data. These names follow the create action
+  // of manage_proposals (get_tool_help): job_reference, answers, attachments,
+  // portfolio_project_ids, boost_connects.
+  const answers = input.screeningAnswers?.filter(
+    (entry) => entry.question.trim() && entry.answer.trim(),
+  );
+  const attachments = nonEmptyIds(input.attachments);
+  const portfolioProjectIds = nonEmptyIds(input.portfolioProjectIds);
   const payload = await callUpwork(
     "manage_proposals",
     {
       action: "create",
-      job_id: input.jobId,
+      job_reference: input.jobId,
       cover_letter: input.coverLetter,
       charged_amount: input.chargedAmount,
-      ...(input.screeningAnswers
-        ? { screening_answers: input.screeningAnswers }
+      ...(answers && answers.length > 0 ? { answers } : {}),
+      ...(attachments ? { attachments } : {}),
+      ...(portfolioProjectIds
+        ? { portfolio_project_ids: portfolioProjectIds }
+        : {}),
+      ...(input.boostConnects !== undefined
+        ? { boost_connects: input.boostConnects }
         : {}),
     },
     { accountId: account },

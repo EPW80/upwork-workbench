@@ -234,7 +234,7 @@ export function createFakeUpwork(port: number) {
           preview_id: lastPreviewId,
           type: "proposal",
           summary: {
-            job: values.job_id,
+            job: values.job_reference,
             letter: values.cover_letter,
             bid: values.charged_amount,
           },

@@ -74,7 +74,10 @@ import {
   previewLedger,
   sessionStatus,
 } from "../lib/mcp/session";
-import { confirmPendingPreview, previewProposal } from "../lib/mcp/upwork";
+import {
+  confirmPendingPreview,
+  previewProposal,
+} from "../lib/mcp/upwork";
 import { updateVault } from "../lib/mcp/vault";
 
 let dir = "";
@@ -423,5 +426,77 @@ describe("real session and preview integration", () => {
       "did not confirm whether",
     );
     expect(confirms).toBe(1);
+  });
+
+  it("sends create params under the names Upwork accepts", async () => {
+    // Upwork silently ignores unknown parameter names, so a wrong key would
+    // drop screening answers or attachments without any error.
+    const calls: Array<{ name: string; arguments?: Record<string, unknown> }> =
+      [];
+    mcp.callTool.mockImplementation(
+      async (params: { name: string; arguments?: Record<string, unknown> }) => {
+        if (params.name.endsWith("list_accounts")) return accountsResult();
+        calls.push(params);
+        return dataResult({ preview_id: "preview_9", type: "proposal" });
+      },
+    );
+    await previewProposal({
+      accountId: "org_a",
+      jobId: "2137028773408008233",
+      coverLetter: "letter",
+      chargedAmount: 60,
+      screeningAnswers: [
+        { question: "Why you?", answer: "Because." },
+        { question: "Blank", answer: "  " },
+      ],
+      attachments: ["file_1", " "],
+      portfolioProjectIds: ["port_1"],
+      boostConnects: 18,
+      confirmed: true,
+    });
+    expect(calls).toHaveLength(1);
+    const params = JSON.stringify(calls[0].arguments);
+    expect(calls[0].arguments).toMatchObject({
+      action: "create",
+      params: {
+        job_reference: "2137028773408008233",
+        cover_letter: "letter",
+        charged_amount: 60,
+        answers: [{ question: "Why you?", answer: "Because." }],
+        attachments: ["file_1"],
+        portfolio_project_ids: ["port_1"],
+        boost_connects: 18,
+      },
+    });
+    expect(params).not.toContain("job_id");
+    expect(params).not.toContain("screening_answers");
+  });
+
+  it("omits optional create params when none are given", async () => {
+    const calls: Array<{ arguments?: { params?: Record<string, unknown> } }> =
+      [];
+    mcp.callTool.mockImplementation(
+      async (params: {
+        name: string;
+        arguments?: { params?: Record<string, unknown> };
+      }) => {
+        if (params.name.endsWith("list_accounts")) return accountsResult();
+        calls.push(params);
+        return dataResult({ preview_id: "preview_10", type: "proposal" });
+      },
+    );
+    await previewProposal({
+      accountId: "org_a",
+      jobId: "job_2",
+      coverLetter: "letter",
+      chargedAmount: 60,
+      screeningAnswers: [],
+      confirmed: true,
+    });
+    expect(Object.keys(calls[0].arguments?.params ?? {}).sort()).toEqual([
+      "charged_amount",
+      "cover_letter",
+      "job_reference",
+    ]);
   });
 });
