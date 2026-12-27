@@ -76,6 +76,7 @@ import {
 } from "../lib/mcp/session";
 import {
   confirmPendingPreview,
+  FIXED_PRICE_TERMS_REQUIRED_MESSAGE,
   previewProposal,
 } from "../lib/mcp/upwork";
 import { updateVault } from "../lib/mcp/vault";
@@ -498,5 +499,86 @@ describe("real session and preview integration", () => {
       "cover_letter",
       "job_reference",
     ]);
+  });
+
+  it("sends fixed-price terms under Upwork's names", async () => {
+    const calls: Array<{ arguments?: { params?: Record<string, unknown> } }> =
+      [];
+    mcp.callTool.mockImplementation(
+      async (params: {
+        name: string;
+        arguments?: { params?: Record<string, unknown> };
+      }) => {
+        if (params.name.endsWith("list_accounts")) return accountsResult();
+        calls.push(params);
+        return dataResult({ preview_id: "preview_11", type: "proposal" });
+      },
+    );
+    const result = await previewProposal({
+      accountId: "org_a",
+      jobId: "job_fixed",
+      coverLetter: "letter",
+      chargedAmount: 100,
+      estimatedDuration: "less_than_1_month",
+      paymentMode: "by_milestone",
+      milestones: [
+        { description: "Audit report", amount: 60, dueDate: "2027-01-10" },
+        { description: "RLS fixes", amount: 40 },
+      ],
+      confirmed: true,
+    });
+    expect(calls[0].arguments?.params).toMatchObject({
+      charged_amount: 100,
+      estimated_duration: "less_than_1_month",
+      payment_mode: "by_milestone",
+      milestones: [
+        { description: "Audit report", amount: 60, due_date: "2027-01-10" },
+        { description: "RLS fixes", amount: 40 },
+      ],
+    });
+    expect(result.preview.previewId).toBe("preview_11");
+  });
+
+  it("refuses milestones that do not add up before calling Upwork", async () => {
+    let creates = 0;
+    mcp.callTool.mockImplementation(async (params: { name: string }) => {
+      if (params.name.endsWith("list_accounts")) return accountsResult();
+      creates += 1;
+      return dataResult({ preview_id: "preview_12", type: "proposal" });
+    });
+    await expect(
+      previewProposal({
+        accountId: "org_a",
+        jobId: "job_fixed",
+        coverLetter: "letter",
+        chargedAmount: 100,
+        estimatedDuration: "less_than_1_month",
+        paymentMode: "by_milestone",
+        milestones: [{ description: "Audit", amount: 90 }],
+        confirmed: true,
+      }),
+    ).rejects.toThrow("must match");
+    expect(creates).toBe(0);
+  });
+
+  it("asks for fixed-price terms when Upwork says they are required", async () => {
+    // Shape of Upwork's reply to a fixed-price create sent without terms.
+    mcp.callTool.mockImplementation(async (params: { name: string }) => {
+      if (params.name.endsWith("list_accounts")) return accountsResult();
+      return dataResult({
+        status: "terms_required",
+        payment_options: ["by_milestone", "by_project"],
+        next_step: "This is a fixed-price job. Ask the user how long…",
+      });
+    });
+    await expect(
+      previewProposal({
+        accountId: "org_a",
+        jobId: "job_fixed",
+        coverLetter: "letter",
+        chargedAmount: 100,
+        confirmed: true,
+      }),
+    ).rejects.toThrow(FIXED_PRICE_TERMS_REQUIRED_MESSAGE);
   });
 });

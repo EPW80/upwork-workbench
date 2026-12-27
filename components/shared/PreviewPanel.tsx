@@ -1,7 +1,9 @@
+import { useState } from "react";
 import { isRecord, pickNumber, pickString } from "@/lib/json";
 import { extractPreview } from "@/lib/mcp/parse";
 import { UNCERTAIN_SUBMISSION_MESSAGE } from "@/lib/security/confirm-gate";
 import { RawDataDetails } from "@/components/shared/RawDataDetails";
+import { askUserParts } from "@/lib/ask-user";
 import type { PreviewState } from "@/components/hooks/useConfirmations";
 
 type PreviewPanelProps = {
@@ -37,6 +39,13 @@ export function PreviewPanel({
     pickString(summary, ["charged_amount", "bid"]);
   const finalize =
     preview.state !== "unknown" && extractPreview(preview.data).finalizeUrl;
+  // Upwork attaches a question the freelancer must answer before submitting,
+  // e.g. the Dispute Assistance terms on fixed-price proposals.
+  const askUser = pickString(isRecord(data?.preview) ? data.preview : undefined, [
+    "ask_user",
+  ]);
+  const [acknowledgedFor, setAcknowledgedFor] = useState<string>();
+  const acknowledged = !askUser || acknowledgedFor === preview.previewId;
 
   return (
     <div className="stack">
@@ -99,6 +108,26 @@ export function PreviewPanel({
       ) : null}
       {preview.state === "pending" && preview.previewId && preview.type && (
         <>
+          {askUser ? (
+            <div className="notice" role="note">
+              {askUserParts(askUser).paragraphs.map((paragraph, index) => (
+                <p key={index}>{paragraph}</p>
+              ))}
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={acknowledged}
+                  disabled={busy}
+                  onChange={(event) =>
+                    setAcknowledgedFor(
+                      event.target.checked ? preview.previewId : undefined,
+                    )
+                  }
+                />
+                {askUserParts(askUser).question}
+              </label>
+            </div>
+          ) : null}
           <label className="check">
             <input
               type="checkbox"
@@ -112,7 +141,7 @@ export function PreviewPanel({
           </label>
           <button
             className="danger"
-            disabled={busy || !confirmReady}
+            disabled={busy || !confirmReady || !acknowledged}
             onClick={onSubmitPreview}
           >
             {isJobView ? "Confirm submit" : "Confirm preview"}

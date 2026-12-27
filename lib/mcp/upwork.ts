@@ -17,6 +17,11 @@ import {
   requireConfirmation,
 } from "@/lib/security/confirm-gate";
 import { isRecord, pickString } from "@/lib/json";
+import {
+  fixedPriceTermsParams,
+  fixedPriceTermsProblem,
+  type FixedPriceTerms,
+} from "@/lib/proposal-terms";
 
 export const OFFER_ACTIONS = ["accept", "decline", "request_changes"] as const;
 
@@ -297,9 +302,13 @@ function nonEmptyIds(ids: string[] | undefined): string[] | undefined {
   return kept && kept.length > 0 ? kept : undefined;
 }
 
-export async function previewProposal(input: {
+export const FIXED_PRICE_TERMS_REQUIRED_MESSAGE =
+  "This is a fixed-price job. Choose how long it will take and how you want to be paid (by project, or by milestone with each milestone listed), then create the preview again.";
+
+export async function previewProposal(input: FixedPriceTerms & {
   jobId: string;
   coverLetter: string;
+  /** The hourly rate, or the total for a fixed-price job. */
   chargedAmount: number;
   screeningAnswers?: ScreeningAnswer[];
   attachments?: string[];
@@ -324,6 +333,8 @@ export async function previewProposal(input: {
   ) {
     throw new ValidationError("A boost must be a whole number of Connects.");
   }
+  const termsProblem = fixedPriceTermsProblem(input, input.chargedAmount);
+  if (termsProblem) throw new ValidationError(termsProblem);
 
   const account = await accountForWrite(input.accountId);
   const target = `proposal:${input.jobId}`;
@@ -332,7 +343,8 @@ export async function previewProposal(input: {
   // Upwork ignores parameter names it does not recognise, so a misspelled key
   // succeeds without sending its data. These names follow the create action
   // of manage_proposals (get_tool_help): job_reference, answers, attachments,
-  // portfolio_project_ids, boost_connects.
+  // portfolio_project_ids, boost_connects, and for fixed-price jobs
+  // estimated_duration, payment_mode and milestones.
   const answers = input.screeningAnswers?.filter(
     (entry) => entry.question.trim() && entry.answer.trim(),
   );
@@ -353,9 +365,15 @@ export async function previewProposal(input: {
       ...(input.boostConnects !== undefined
         ? { boost_connects: input.boostConnects }
         : {}),
+      ...fixedPriceTermsParams(input),
     },
     { accountId: account },
   );
+  // A fixed-price job sent without terms gets no preview, only a request for
+  // them. Passing that through would look like a preview with no id.
+  if (isRecord(payload.data) && payload.data.status === "terms_required") {
+    throw new ValidationError(FIXED_PRICE_TERMS_REQUIRED_MESSAGE);
+  }
   return rememberIfPreview(ledger, payload.data, account, target);
 }
 
