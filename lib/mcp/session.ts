@@ -7,6 +7,7 @@ import {
 import {
   APP_NAME,
   APP_VERSION,
+  OAUTH_PENDING_TTL_MS,
   UPSTREAM_TIMEOUT_MS,
   UPWORK_MCP_URL,
 } from "@/lib/config";
@@ -41,7 +42,7 @@ import {
   PreviewLedger,
   type PendingPreview,
 } from "@/lib/security/confirm-gate";
-import { assertOAuthState } from "@/lib/security/oauth-state";
+import { OAuthStateError, assertOAuthState } from "@/lib/security/oauth-state";
 
 // Reads that are safe to retry once after the MCP session is reset.
 const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
@@ -354,6 +355,16 @@ export async function startOAuth(): Promise<
       await closeQuietly(transport);
       throw new AuthError("Upwork did not return an authorization URL.");
     }
+    // Remember this authorization attempt durably so the callback can finish
+    // even if the desk restarts between Connect and the Upwork redirect.
+    const pendingState = provider.lastState ?? (await storedOAuthState());
+    if (!pendingState) {
+      await closeQuietly(transport);
+      throw new AuthError("Upwork did not return an authorization state.");
+    }
+    await updateVault((vault) => {
+      vault.pendingAuth = { state: pendingState, startedAt: Date.now() };
+    });
     current.pending = { client, transport, provider };
     return {
       connected: false,
@@ -362,38 +373,97 @@ export async function startOAuth(): Promise<
   }
 }
 
+const PENDING_AUTH_MISSING =
+  "No Upwork sign-in is in progress. Start connect again.";
+const PENDING_AUTH_EXPIRED = "Upwork sign-in expired. Start connect again.";
+
+type PendingAuthOutcome = "consumed" | "missing" | "mismatch" | "expired";
+
+// Consume the stored pending flow inside one serialized vault write. The
+// state must match the callback, a replay finds nothing left to redeem, and
+// a stale callback for an older attempt cannot disturb a newer one.
+async function consumePendingAuth(
+  callbackState: string | null,
+): Promise<PendingAuthOutcome> {
+  let outcome: PendingAuthOutcome = "missing";
+  await updateVault((vault) => {
+    const pending = vault.pendingAuth;
+    if (!pending) return;
+    if (pending.state !== callbackState) {
+      outcome = "mismatch";
+      return;
+    }
+    const expired = Date.now() - pending.startedAt >= OAUTH_PENDING_TTL_MS;
+    outcome = expired ? "expired" : "consumed";
+    vault.pendingAuth = undefined;
+  });
+  return outcome;
+}
+
 export async function finishOAuth(params: URLSearchParams): Promise<void> {
   const current = state();
   const generation = current.generation;
   const pending = current.pending;
-  if (!pending) {
-    throw new Error("No Upwork sign-in is in progress. Start connect again.");
-  }
+  const callbackState = params.get("state");
 
-  const expected = pending.provider.lastState ?? (await storedOAuthState());
-  assertOAuthState(expected, params.get("state"));
+  const outcome = await consumePendingAuth(callbackState);
+  if (outcome === "mismatch") throw new OAuthStateError();
+  if (outcome === "expired") throw new Error(PENDING_AUTH_EXPIRED);
+  if (outcome === "missing") throw new Error(PENDING_AUTH_MISSING);
 
   if (params.get("error")) {
-    current.pending = null;
-    await closeQuietly(pending.transport);
+    if (pending) {
+      current.pending = null;
+      await closeQuietly(pending.transport);
+    }
     throw new Error("Upwork sign-in was cancelled or rejected.");
   }
 
-  try {
-    await pending.transport.finishAuth(params);
-  } catch (error) {
-    current.pending = null;
-    await closeQuietly(pending.transport);
-    if (error instanceof IssuerMismatchError) {
-      throw new Error("Authorization failed: issuer mismatch");
+  if (pending) {
+    assertOAuthState(
+      pending.provider.lastState ?? callbackState ?? undefined,
+      callbackState,
+    );
+    try {
+      await pending.transport.finishAuth(params);
+    } catch (error) {
+      current.pending = null;
+      await closeQuietly(pending.transport);
+      if (error instanceof IssuerMismatchError) {
+        throw new Error("Authorization failed: issuer mismatch");
+      }
+      throw error;
     }
-    throw error;
+
+    await closeQuietly(pending.transport);
+    current.pending = null;
+  } else {
+    // The desk restarted between Connect and the callback. The vault still
+    // holds the client registration, discovery metadata, PKCE verifier and
+    // the consumed state, so a fresh transport can redeem the code.
+    const provider = new WorkbenchOAuthProvider(() =>
+      assertActiveConnection(generation),
+    );
+    const transport = createTransport(provider);
+    try {
+      await transport.finishAuth(params);
+    } catch (error) {
+      if (error instanceof IssuerMismatchError) {
+        throw new Error("Authorization failed: issuer mismatch");
+      }
+      throw error;
+    } finally {
+      await closeQuietly(transport);
+    }
   }
 
-  await closeQuietly(pending.transport);
-  current.pending = null;
   assertActiveConnection(generation);
   await getLiveSession();
+  // Single-use callback credentials are spent; drop the stale OAuth leftovers.
+  await updateVault((vault) => {
+    vault.oauthState = undefined;
+    vault.codeVerifier = undefined;
+  });
 }
 
 export async function disconnect(clearSecrets = true): Promise<void> {

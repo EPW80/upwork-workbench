@@ -14,6 +14,7 @@ export const APP_VERSION = "0.1.0";
 export const LOOPBACK_HOST = "127.0.0.1";
 export const DEFAULT_PORT = 3000;
 export const CACHE_TTL_MS = 15 * 60 * 1000;
+export const OAUTH_PENDING_TTL_MS = 10 * 60 * 1000;
 export const UPSTREAM_TIMEOUT_MS = 20_000;
 export const MODEL_TIMEOUT_MS = 30_000;
 
