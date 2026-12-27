@@ -2,7 +2,7 @@
 
 import { isRecord, pickString } from "@/lib/json";
 import { jobId, jobTitle } from "@/lib/ui-jobs";
-import { itemId, itemTitle } from "@/components/shared/records";
+import { itemId, itemTitle, itemStatus } from "@/components/shared/records";
 import { PreviewPanel } from "@/components/shared/PreviewPanel";
 import { RateLimitNotice } from "@/components/shared/RateLimitNotice";
 import { DashboardHeader } from "@/components/shared/DashboardHeader";
@@ -252,7 +252,7 @@ export function Workbench({
                 >
                   <strong>{itemTitle(item)}</strong>
                   <span>
-                    {pickString(item, [
+                    {itemStatus(item) ?? pickString(item, [
                       "status_label",
                       "status",
                       "client_name",

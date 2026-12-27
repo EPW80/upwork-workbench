@@ -140,6 +140,7 @@ export function MessagesView({
           )}
         </>
       ) : null}
+      {roomMessages != null && <RawDataDetails payload={roomMessages} summary="Raw message data" />}
       <RawDataDetails payload={workItems} />
     </>
   );

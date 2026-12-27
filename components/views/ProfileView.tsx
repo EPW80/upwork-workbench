@@ -1,4 +1,5 @@
 import { isRecord, pickNumber, pickString } from "@/lib/json";
+import { displayValue, record as fields } from "@/components/shared/records";
 import { RawDataDetails } from "@/components/shared/RawDataDetails";
 
 type ProfileViewProps = {
@@ -7,20 +8,24 @@ type ProfileViewProps = {
 
 export function ProfileView({ profile }: ProfileViewProps) {
   const record = isRecord(profile) ? profile : undefined;
-  const person = isRecord(record?.profile) ? record?.profile : record;
-  const name = pickString(person, ["name", "full_name", "display_name"]);
+  const profileData = isRecord(record?.profile) ? record.profile : record;
+  const details = isRecord(profileData?.data) ? profileData.data : profileData;
+  const person = isRecord(details?.personalData) ? details.personalData : details;
+  const name = pickString(person, ["name", "full_name", "display_name"]) ??
+    [person?.firstName, person?.lastName].filter(v => typeof v === "string").join(" ");
   const title = pickString(person, [
     "title",
     "profile_title",
     "headline",
   ]);
   const overview = pickString(person, ["overview", "description", "summary"]);
-  const skillsRaw = person?.skills;
+  const skillsRaw = details?.skills ?? person?.skills;
   const skills = Array.isArray(skillsRaw)
-    ? skillsRaw.filter((skill) => typeof skill === "string").join(", ")
+    ? skillsRaw.map(skill => typeof skill === "string" ? skill :
+        pickString(fields(skill), ["prettyName", "skill", "name"])).filter(Boolean).join(", ")
     : pickString(person, ["skills"]);
   const rate =
-    pickNumber(person, ["hourly_rate", "rate"]) ??
+    displayValue(person?.chargeRate) ?? pickNumber(person, ["hourly_rate", "rate"]) ??
     pickString(person, ["hourly_rate", "rate"]);
 
   if (!record) {

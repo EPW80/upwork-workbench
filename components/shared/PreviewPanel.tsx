@@ -28,9 +28,13 @@ export function PreviewPanel({
   onSubmitPreview,
 }: PreviewPanelProps) {
   const data = isRecord(preview.data) ? preview.data : undefined;
+  const summary = isRecord(data?.summary) ? data.summary : data;
+  const target = pickString(summary, ["job", "job_id", "job_reference", "title", "contract_id"]);
+  const action = pickString(summary, ["action", "type"]) ?? preview.type;
+  const cost = pickNumber(summary, ["connects", "connects_cost"]);
   const charged =
-    pickNumber(data, ["charged_amount", "bid"]) ??
-    pickString(data, ["charged_amount", "bid"]);
+    pickNumber(summary, ["charged_amount", "bid"]) ??
+    pickString(summary, ["charged_amount", "bid"]);
   const finalize =
     preview.state !== "unknown" && extractPreview(preview.data).finalizeUrl;
 
@@ -55,6 +59,9 @@ export function PreviewPanel({
           <strong>Target:</strong> {preview.previewId ?? "unknown"}
         </p>
       )}
+      {target && <p className="help">For {target}</p>}
+      {action && <p className="help">Action: {action}</p>}
+      {cost !== undefined && <p className="help">Connects: {cost}</p>}
       {charged !== undefined ? (
         <p className="help">
           <strong>Bid:</strong> {charged}
