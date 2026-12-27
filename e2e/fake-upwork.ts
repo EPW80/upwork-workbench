@@ -116,6 +116,10 @@ export function createFakeUpwork(port: number) {
       const account = args.org_uid ?? "org_a";
       let data: Record<string, unknown> = {};
 
+      if ((name === "list_contracts" && values.action !== "search") ||
+          (name === "get_messages" && values.action !== (values.room_id ? "list_messages" : "list_rooms"))) {
+        return rpcTool(response, requestBody.id, { error_code: "invalid_action" }, true);
+      }
       if (name === "list_accounts") {
         data = {
           accounts: [

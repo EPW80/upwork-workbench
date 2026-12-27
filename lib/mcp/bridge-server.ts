@@ -284,7 +284,7 @@ export function createWorkbenchServer(): McpServer {
             "Search narrowly. Do not bulk-scrape Upwork.",
             "Drafts are not submissions.",
             "save_job, preview_proposal, and confirm_proposal require confirmed=true after a human review.",
-            "Offer, milestone, and message writes stay on the workbench desk.",
+            "Invitation, offer, milestone, and message writes stay on the workbench desk.",
             "Binding contract actions finish on upwork.com when Upwork returns a finalize_url.",
           ].join("\n"),
         },
