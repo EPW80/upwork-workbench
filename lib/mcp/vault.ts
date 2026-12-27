@@ -3,8 +3,10 @@ import {
   chmod,
   lstat,
   mkdir,
+  open,
   readFile,
   rename,
+  unlink,
   writeFile,
 } from "node:fs/promises";
 import path from "node:path";
@@ -186,6 +188,69 @@ const globalVault = globalThis as typeof globalThis & {
   __upworkWorkbenchVaultQueue?: Promise<unknown>;
 };
 
+// The desk process and the stdio bridge process can both refresh tokens
+// against the same vault directory. In-process queueing cannot see the other
+// process, so every read-modify-write cycle also takes an exclusive lockfile
+// created with O_EXCL. The lock is bounded and self-healing: a crashed or
+// wedged holder leaves a lock file behind only until its staleness window
+// passes, after which the next writer removes and replaces it.
+const LOCK_TIMEOUT_MS = 10_000;
+const LOCK_STALE_MS = 30_000;
+const LOCK_POLL_MS = 50;
+
+function lockPath(): string {
+  return path.join(dataDir(), "vault.lock");
+}
+
+async function acquireVaultLock(): Promise<void> {
+  await ensureDir();
+  const target = lockPath();
+  const deadline = Date.now() + LOCK_TIMEOUT_MS;
+  for (;;) {
+    try {
+      const handle = await open(target, "wx");
+      await handle.write(`${process.pid}:${Date.now()}`);
+      await handle.close();
+      return;
+    } catch (error) {
+      if (errno(error) !== "EEXIST") {
+        throw new VaultError(
+          "The local vault could not be locked. Check .data/ permissions.",
+        );
+      }
+    }
+    try {
+      const info = await lstat(target);
+      if (Date.now() - info.mtimeMs >= LOCK_STALE_MS) {
+        // Abandoned lock: the holder crashed or was killed mid-write. The
+        // vault itself stays consistent because writes use a rename.
+        await unlink(target).catch(() => undefined);
+      }
+    } catch {
+      // The holder released between our failed open and this stat.
+    }
+    if (Date.now() > deadline) {
+      throw new VaultError(
+        "The local vault is busy. Close the other workbench process, then try again.",
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, LOCK_POLL_MS));
+  }
+}
+
+async function releaseVaultLock(): Promise<void> {
+  await unlink(lockPath()).catch(() => undefined);
+}
+
+async function withVaultLock<T>(work: () => Promise<T>): Promise<T> {
+  await acquireVaultLock();
+  try {
+    return await work();
+  } finally {
+    await releaseVaultLock();
+  }
+}
+
 function enqueue<T>(work: () => Promise<T>): Promise<T> {
   const previous = globalVault.__upworkWorkbenchVaultQueue ?? Promise.resolve();
   const next = previous.then(work, work);
@@ -200,15 +265,21 @@ export async function updateVault(
   mutator: (current: VaultData) => VaultData | void,
 ): Promise<VaultData> {
   // Serialize read-modify-write cycles so token refreshes and OAuth state
-  // updates cannot overwrite each other.
-  return enqueue(async () => {
-    const current = await readVault();
-    const next = mutator(current) ?? current;
-    await writeVault(next);
-    return next;
-  });
+  // updates cannot overwrite each other. The in-process queue orders this
+  // process; the lockfile orders every process sharing the vault directory,
+  // and the mutator always runs against the freshest on-disk state.
+  return enqueue(() =>
+    withVaultLock(async () => {
+      const current = await readVault();
+      const next = mutator(current) ?? current;
+      await writeVault(next);
+      return next;
+    }),
+  );
 }
 
 export async function clearVaultSecrets(): Promise<void> {
-  await enqueue(() => writeVault({ clients: {} }));
+  await enqueue(() =>
+    withVaultLock(() => writeVault({ clients: {} })),
+  );
 }
