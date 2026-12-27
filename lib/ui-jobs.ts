@@ -37,3 +37,28 @@ export function jobTitle(job: Record<string, unknown>): string {
     "Untitled job"
   );
 }
+
+// The cursor for the next page of search results. Upwork has used both flat
+// and nested shapes, so check the likely spots.
+export function jobCursor(payload: unknown): string {
+  const read = (value: Record<string, unknown> | undefined) =>
+    pickString(value, [
+      "next_cursor",
+      "nextCursor",
+      "cursor",
+      "next_page_cursor",
+    ]);
+
+  if (!isRecord(payload)) return "";
+  const direct = read(payload);
+  if (direct) return direct;
+
+  const data = isRecord(payload.data) ? payload.data : undefined;
+  const fromData = read(data);
+  if (fromData) return fromData;
+
+  const pagination =
+    (data && isRecord(data.pagination) ? data.pagination : undefined) ??
+    (isRecord(payload.pagination) ? payload.pagination : undefined);
+  return read(pagination) ?? "";
+}

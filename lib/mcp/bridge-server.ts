@@ -110,7 +110,7 @@ export function createWorkbenchServer(): McpServer {
     {
       description: "Load one Upwork job by id.",
       inputSchema: z.object({
-        jobId: z.string().describe("Upwork job id"),
+        jobId: z.string().trim().min(1).describe("Upwork job id"),
       }),
     },
     async ({ jobId }) => runTool(() => getJob(jobId)),
@@ -155,7 +155,7 @@ export function createWorkbenchServer(): McpServer {
       description:
         "Gather one job, the freelancer profile, invitations, and existing proposals so a model can draft a letter. This does not submit anything.",
       inputSchema: z.object({
-        jobId: z.string().describe("Upwork job id"),
+        jobId: z.string().trim().min(1).describe("Upwork job id"),
       }),
     },
     async ({ jobId }) => runTool(() => prepareProposal(jobId)),
@@ -167,7 +167,7 @@ export function createWorkbenchServer(): McpServer {
       description:
         "Ask Claude or OpenAI to draft a cover letter from the job and profile. The draft is returned for review and is never submitted.",
       inputSchema: z.object({
-        jobId: z.string().describe("Upwork job id"),
+        jobId: z.string().trim().min(1).describe("Upwork job id"),
         provider: z
           .enum(["anthropic", "openai"])
           .optional()
@@ -184,7 +184,7 @@ export function createWorkbenchServer(): McpServer {
       description:
         "Save a job. The host user must approve this write, and confirmed must be true.",
       inputSchema: z.object({
-        jobId: z.string().describe("Upwork job id"),
+        jobId: z.string().trim().min(1).describe("Upwork job id"),
         confirmed: z
           .boolean()
           .describe("Must be true after the freelancer reviews the save."),
@@ -199,17 +199,26 @@ export function createWorkbenchServer(): McpServer {
       description:
         "Create an Upwork proposal preview. This spends no Connects until confirm_proposal. confirmed must be true.",
       inputSchema: z.object({
-        jobId: z.string().describe("Upwork job id"),
+        jobId: z.string().trim().min(1).describe("Upwork job id"),
         coverLetter: z.string().describe("Reviewed cover letter"),
-        chargedAmount: z.number().describe("Bid amount"),
+        chargedAmount: z.number().positive().finite().describe("Bid amount"),
+        replacementVerified: z.boolean().optional().describe(
+          "True only after checking Upwork following an uncertain submission",
+        ),
         confirmed: z
           .boolean()
           .describe("Must be true after the freelancer reviews the draft."),
       }),
     },
-    async ({ jobId, coverLetter, chargedAmount, confirmed }) =>
+    async ({ jobId, coverLetter, chargedAmount, replacementVerified, confirmed }) =>
       runTool(() =>
-        previewProposal({ jobId, coverLetter, chargedAmount, confirmed }),
+        previewProposal({
+          jobId,
+          coverLetter,
+          chargedAmount,
+          replacementVerified,
+          confirmed,
+        }),
       ),
   );
 
@@ -219,8 +228,8 @@ export function createWorkbenchServer(): McpServer {
       description:
         "Submit a previously created proposal preview. confirmed must be true, and the preview id must match.",
       inputSchema: z.object({
-        previewId: z.string().describe("Preview id returned by preview_proposal"),
-        type: z.string().describe("Preview type returned by preview_proposal"),
+        previewId: z.string().trim().min(1).describe("Preview id returned by preview_proposal"),
+        type: z.literal("proposal").describe("Preview type returned by preview_proposal"),
         confirmed: z
           .boolean()
           .describe("Must be true after the freelancer reviews the preview."),
@@ -289,7 +298,7 @@ export function createWorkbenchServer(): McpServer {
       description:
         "Ask the connected model to draft a cover letter from one Upwork job. Do not submit.",
       argsSchema: z.object({
-        jobId: z.string().describe("Upwork job id"),
+        jobId: z.string().trim().min(1).describe("Upwork job id"),
       }),
     },
     ({ jobId }) => ({

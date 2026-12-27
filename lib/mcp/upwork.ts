@@ -1,4 +1,10 @@
-import { cacheGet, cacheSet, sweepCache } from "@/lib/mcp/cache";
+import { cacheClear, cacheGet, cacheWriter, sweepCache } from "@/lib/mcp/cache";
+import {
+  AuthError,
+  DeliveryUncertainError,
+  ValidationError,
+  VaultError,
+} from "@/lib/errors";
 import { extractPreview } from "@/lib/mcp/parse";
 import {
   callUpwork,
@@ -6,27 +12,48 @@ import {
   refreshAccounts,
   sessionStatus,
 } from "@/lib/mcp/session";
-import { requireConfirmation } from "@/lib/security/confirm-gate";
+import {
+  AccountMismatchError,
+  requireConfirmation,
+} from "@/lib/security/confirm-gate";
 import { isRecord, pickString } from "@/lib/json";
 
+export const OFFER_ACTIONS = ["accept", "decline", "request_changes"] as const;
+
+// Cached reads belong to one signed-in account. Without the scope, switching
+// accounts serves the previous account's dashboard until the TTL expires.
+function scopeKey(scope: string | undefined, name: string): string {
+  return `${scope ?? "none"}:${name}`;
+}
+
+function invalidateCache(): void {
+  cacheClear();
+}
+
 async function cachedCall(
-  key: string,
+  scope: string | undefined,
+  name: string,
   tool: string,
   args: Record<string, unknown>,
 ) {
   sweepCache();
+  const key = scopeKey(scope, name);
   const hit = cacheGet<unknown>(key);
   if (hit !== undefined) return hit;
-  const payload = await callUpwork(tool, args);
+  const cacheSet = cacheWriter();
+  const payload = await callUpwork(tool, args, { accountId: scope });
   cacheSet(key, payload.data);
   return payload.data;
 }
 
 export async function getDashboard() {
   const status = await sessionStatus();
-  const data = await cachedCall("dashboard", "get_freelancer_dashboard", {
-    action: "check",
-  });
+  const data = await cachedCall(
+    status.selectedAccount?.orgUid,
+    "dashboard",
+    "get_freelancer_dashboard",
+    { action: "check" },
+  );
   return { status, dashboard: data };
 }
 
@@ -70,48 +97,138 @@ export async function getJob(id: string) {
   ).data;
 }
 
-export async function saveJob(jobId: string, confirmed: unknown) {
-  requireConfirmation(confirmed);
-  return (
-    await callUpwork("save_job", {
-      action: "save",
-      job_id: jobId,
-      id: jobId,
-    })
-  ).data;
+async function accountForWrite(accountId?: string): Promise<string> {
+  const status = await sessionStatus();
+  if (status.error) throw new VaultError(status.error);
+  if (!status.connected) throw new AuthError();
+  const selected = status.selectedAccount?.orgUid;
+  if (!selected)
+    throw new ValidationError("Select a freelancer account first.");
+  if (accountId && selected !== accountId) throw new AccountMismatchError();
+  return selected;
 }
 
-export async function getProfileBundle() {
+export async function saveJob(
+  jobId: string,
+  confirmed: unknown,
+  accountId?: string,
+) {
+  requireConfirmation(confirmed);
+  const id = jobId.trim();
+  if (!id) throw new ValidationError("Choose a job to save.");
+  const account = await accountForWrite(accountId);
+  const payload = await callUpwork(
+    "save_job",
+    { action: "save", job_id: id, id },
+    { accountId: account },
+  );
+  invalidateCache();
+  return payload.data;
+}
+
+function settledValue(
+  result: PromiseSettledResult<{ data: unknown }>,
+): unknown {
+  return result.status === "fulfilled" ? result.value.data : null;
+}
+
+// Only fail the bundle when every sub-call failed; partial data beats a blank view.
+function fatalSettledError(
+  results: PromiseSettledResult<unknown>[],
+): unknown | undefined {
+  const rejected = results.filter(
+    (result): result is PromiseRejectedResult => result.status === "rejected",
+  );
+  return rejected.length === results.length ? rejected[0].reason : undefined;
+}
+
+export type ProfileBundle = {
+  profile: unknown;
+  highlights: unknown;
+  connects: unknown;
+  financials: unknown;
+  warnings?: string[];
+};
+
+function settledWarnings(results: PromiseSettledResult<unknown>[]): {
+  warnings?: string[];
+} {
+  return results.some((result) => result.status === "rejected")
+    ? { warnings: ["Some profile details could not be loaded."] }
+    : {};
+}
+
+// Minimal profile read for drafting: one upstream call, no highlights,
+// Connects, or financials.
+export async function getProfileCore() {
   const status = await sessionStatus();
-  const role = status.selectedAccount?.role;
-  if (role === "FL_AGENCY") {
-    const [agency, financials] = await Promise.all([
-      callUpwork("get_agency", { action: "get_profile" }),
-      callUpwork("get_freelancer_financials", { action: "connects_balance" }),
+  if (status.selectedAccount?.role === "FL_AGENCY") {
+    return (await callUpwork("get_agency", { action: "get_profile" })).data;
+  }
+  return (await callUpwork("get_profile", { action: "get" })).data;
+}
+
+export async function getProfileBundle(): Promise<ProfileBundle> {
+  const status = await sessionStatus();
+  const scope = status.selectedAccount?.orgUid;
+  sweepCache();
+  const key = scopeKey(scope, "profile");
+  const hit = cacheGet<ProfileBundle>(key);
+  if (hit !== undefined) return hit;
+
+  const cacheSet = cacheWriter();
+  const read = (tool: string, args: Record<string, unknown>) =>
+    callUpwork(tool, args, { accountId: scope });
+  if (status.selectedAccount?.role === "FL_AGENCY") {
+    const results = await Promise.allSettled([
+      read("get_agency", { action: "get_profile" }),
+      read("get_freelancer_financials", { action: "connects_balance" }),
     ]);
-    return {
-      profile: agency.data,
+    const fatal = fatalSettledError(results);
+    if (fatal) throw fatal;
+    const [agency, financials] = results;
+    const bundle: ProfileBundle = {
+      profile: settledValue(agency),
       highlights: null,
-      connects: financials.data,
-      financials: financials.data,
+      connects: settledValue(financials),
+      financials: settledValue(financials),
+      ...settledWarnings(results),
     };
+    cacheSet(key, bundle);
+    return bundle;
   }
 
-  const [profile, highlights, connects, financials] = await Promise.all([
-    callUpwork("get_profile", { action: "get" }),
-    callUpwork("get_profile", { action: "list_highlights" }),
-    callUpwork("get_profile", { action: "connects_balance" }),
-    callUpwork("get_freelancer_financials", { action: "summary" }).catch(
-      async () => callUpwork("get_freelancer_financials", {}),
+  const results = await Promise.allSettled([
+    read("get_profile", { action: "get" }),
+    read("get_profile", { action: "list_highlights" }),
+    read("get_profile", { action: "connects_balance" }),
+    read("get_freelancer_financials", { action: "summary" }).catch(() =>
+      read("get_freelancer_financials", {}),
     ),
   ]);
-
-  return {
-    profile: profile.data,
-    highlights: highlights.data,
-    connects: connects.data,
-    financials: financials.data,
+  const fatal = fatalSettledError(results);
+  if (fatal) throw fatal;
+  const [profile, highlights, connects, financials] = results;
+  const bundle: ProfileBundle = {
+    profile: settledValue(profile),
+    highlights: settledValue(highlights),
+    connects: settledValue(connects),
+    financials: settledValue(financials),
+    ...settledWarnings(results),
   };
+  cacheSet(key, bundle);
+  return bundle;
+}
+
+// What the model needs to draft a letter: the job plus the profile. The old
+// path went through prepareProposal(), which also listed invitations,
+// proposals, highlights, Connects, and financials before the model ran.
+export async function getDraftContext(jobRef: string) {
+  const [job, profile] = await Promise.all([getJob(jobRef), getProfileCore()]);
+  const jobRecord = isRecord(job) ? job : {};
+  const numericId =
+    pickString(jobRecord, ["id", "job_id", "numeric_id"]) ?? jobRef;
+  return { job, numericId, profile };
 }
 
 export async function listProposals() {
@@ -151,14 +268,20 @@ export async function prepareProposal(jobRef: string) {
   };
 }
 
-function rememberIfPreview(data: unknown) {
+function rememberIfPreview(
+  ledger: ReturnType<typeof previewLedger>,
+  data: unknown,
+  accountId: string,
+  target: string,
+) {
   const extracted = extractPreview(data);
   if (extracted.previewId && extracted.type) {
-    previewLedger().remember({
+    ledger.remember({
       previewId: extracted.previewId,
       type: extracted.type,
+      accountId,
       createdAt: Date.now(),
-      summary: data,
+      target,
     });
   }
   return { data, preview: extracted };
@@ -169,40 +292,71 @@ export async function previewProposal(input: {
   coverLetter: string;
   chargedAmount: number;
   screeningAnswers?: unknown;
-  confirmed: unknown;
+  confirmed?: unknown;
+  accountId?: string;
+  replacementVerified?: boolean;
 }) {
   requireConfirmation(input.confirmed);
   if (!input.coverLetter.trim()) {
-    throw new Error("Write a cover letter before creating a proposal preview.");
+    throw new ValidationError(
+      "Write a cover letter before creating a proposal preview.",
+    );
   }
   if (!Number.isFinite(input.chargedAmount) || input.chargedAmount <= 0) {
-    throw new Error("Enter the bid amount you want to submit.");
+    throw new ValidationError("Enter the bid amount you want to submit.");
   }
 
-  const payload = await callUpwork("manage_proposals", {
-    action: "create",
-    job_id: input.jobId,
-    cover_letter: input.coverLetter,
-    charged_amount: input.chargedAmount,
-    ...(input.screeningAnswers
-      ? { screening_answers: input.screeningAnswers }
-      : {}),
-  });
-  return rememberIfPreview(payload.data);
+  const account = await accountForWrite(input.accountId);
+  const target = `proposal:${input.jobId}`;
+  const ledger = previewLedger();
+  ledger.checkReplacement(account, target, input.replacementVerified);
+  const payload = await callUpwork(
+    "manage_proposals",
+    {
+      action: "create",
+      job_id: input.jobId,
+      cover_letter: input.coverLetter,
+      charged_amount: input.chargedAmount,
+      ...(input.screeningAnswers
+        ? { screening_answers: input.screeningAnswers }
+        : {}),
+    },
+    { accountId: account },
+  );
+  return rememberIfPreview(ledger, payload.data, account, target);
 }
 
 export async function confirmPendingPreview(input: {
   previewId: string;
   type: string;
-  confirmed: unknown;
+  confirmed?: unknown;
+  accountId?: string;
 }) {
-  previewLedger().consume(input.previewId, input.type, input.confirmed);
-  const payload = await callUpwork("confirm_preview", {
-    action: "confirm",
-    preview_id: input.previewId,
-    type: input.type,
-  });
-  return payload.data;
+  requireConfirmation(input.confirmed);
+  const account = await accountForWrite(input.accountId);
+  const ledger = previewLedger();
+  // Reservation is synchronous: a second request cannot dispatch while this
+  // one is awaiting the upstream response.
+  ledger.reserve(input.previewId, input.type, account, input.confirmed);
+  try {
+    const payload = await callUpwork(
+      "confirm_preview",
+      { action: "confirm", preview_id: input.previewId, type: input.type },
+      { accountId: account },
+    );
+    ledger.markConfirmed(input.previewId);
+    invalidateCache();
+    return payload.data;
+  } catch (error) {
+    if (error instanceof DeliveryUncertainError) {
+      ledger.markUnknown(input.previewId);
+    } else {
+      // Upwork explicitly rejected the request, or failure happened before
+      // dispatch. Requiring the same human confirmation again is intentional.
+      ledger.restorePending(input.previewId);
+    }
+    throw error;
+  }
 }
 
 export async function respondToInvitation(input: {
@@ -210,17 +364,40 @@ export async function respondToInvitation(input: {
   action: "accept_invitation" | "decline_invitation";
   coverLetter?: string;
   chargedAmount?: number;
-  confirmed: unknown;
+  confirmed?: unknown;
+  accountId?: string;
+  replacementVerified?: boolean;
 }) {
   requireConfirmation(input.confirmed);
-  const payload = await callUpwork("manage_proposals", {
-    action: input.action,
-    invitation_id: input.invitationId,
-    id: input.invitationId,
-    ...(input.coverLetter ? { cover_letter: input.coverLetter } : {}),
-    ...(input.chargedAmount ? { charged_amount: input.chargedAmount } : {}),
-  });
-  return rememberIfPreview(payload.data);
+  if (
+    input.action !== "accept_invitation" &&
+    input.action !== "decline_invitation"
+  ) {
+    throw new ValidationError("Unsupported invitation action.");
+  }
+  if (
+    input.chargedAmount !== undefined &&
+    (!Number.isFinite(input.chargedAmount) || input.chargedAmount <= 0)
+  ) {
+    throw new ValidationError("Enter the bid amount you want to submit.");
+  }
+  const account = await accountForWrite(input.accountId);
+  const target = `invitation:${input.invitationId}`;
+  const ledger = previewLedger();
+  ledger.checkReplacement(account, target, input.replacementVerified);
+  const payload = await callUpwork(
+    "manage_proposals",
+    {
+      action: input.action,
+      invitation_id: input.invitationId,
+      id: input.invitationId,
+      ...(input.coverLetter ? { cover_letter: input.coverLetter } : {}),
+      ...(input.chargedAmount ? { charged_amount: input.chargedAmount } : {}),
+    },
+    { accountId: account },
+  );
+  invalidateCache();
+  return rememberIfPreview(ledger, payload.data, account, target);
 }
 
 export async function listOffers() {
@@ -230,15 +407,25 @@ export async function listOffers() {
 export async function respondToOffer(input: {
   offerId: string;
   action: string;
-  confirmed: unknown;
+  confirmed?: unknown;
+  accountId?: string;
+  replacementVerified?: boolean;
 }) {
   requireConfirmation(input.confirmed);
-  const payload = await callUpwork("respond_to_offer", {
-    action: input.action,
-    offer_id: input.offerId,
-    id: input.offerId,
-  });
-  return rememberIfPreview(payload.data);
+  if (!OFFER_ACTIONS.includes(input.action as (typeof OFFER_ACTIONS)[number])) {
+    throw new ValidationError("Unsupported offer action.");
+  }
+  const account = await accountForWrite(input.accountId);
+  const target = `offer:${input.offerId}`;
+  const ledger = previewLedger();
+  ledger.checkReplacement(account, target, input.replacementVerified);
+  const payload = await callUpwork(
+    "respond_to_offer",
+    { action: input.action, offer_id: input.offerId, id: input.offerId },
+    { accountId: account },
+  );
+  invalidateCache();
+  return rememberIfPreview(ledger, payload.data, account, target);
 }
 
 export async function listContracts() {
@@ -257,16 +444,27 @@ export async function listMilestones(contractId?: string) {
 export async function submitMilestone(input: {
   milestoneId: string;
   note?: string;
-  confirmed: unknown;
+  confirmed?: unknown;
+  accountId?: string;
+  replacementVerified?: boolean;
 }) {
   requireConfirmation(input.confirmed);
-  const payload = await callUpwork("submit_milestones", {
-    action: "submit",
-    milestone_id: input.milestoneId,
-    id: input.milestoneId,
-    ...(input.note ? { note: input.note, message: input.note } : {}),
-  });
-  return rememberIfPreview(payload.data);
+  const account = await accountForWrite(input.accountId);
+  const target = `milestone:${input.milestoneId}`;
+  const ledger = previewLedger();
+  ledger.checkReplacement(account, target, input.replacementVerified);
+  const payload = await callUpwork(
+    "submit_milestones",
+    {
+      action: "submit",
+      milestone_id: input.milestoneId,
+      id: input.milestoneId,
+      ...(input.note ? { note: input.note, message: input.note } : {}),
+    },
+    { accountId: account },
+  );
+  invalidateCache();
+  return rememberIfPreview(ledger, payload.data, account, target);
 }
 
 export async function getMessages(roomId?: string) {
@@ -285,20 +483,29 @@ export async function getMessages(roomId?: string) {
 export async function sendMessage(input: {
   roomId: string;
   text: string;
-  confirmed: unknown;
+  confirmed?: unknown;
+  accountId?: string;
 }) {
   requireConfirmation(input.confirmed);
   if (!input.text.trim()) {
-    throw new Error("Write a message before sending.");
+    throw new ValidationError("Write a message before sending.");
   }
-  return (
-    await callUpwork("send_message", {
+  if (!input.roomId.trim()) {
+    throw new ValidationError("A message room is required.");
+  }
+  const account = await accountForWrite(input.accountId);
+  const payload = await callUpwork(
+    "send_message",
+    {
       action: "send",
       room_id: input.roomId,
       message: input.text,
       text: input.text,
-    })
-  ).data;
+    },
+    { accountId: account },
+  );
+  invalidateCache();
+  return payload.data;
 }
 
 export async function ensureAccounts() {

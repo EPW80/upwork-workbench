@@ -7,7 +7,20 @@ export { disconnect, startOAuth };
 
 export async function ensureAccountsSafe() {
   const drafting = draftingAvailability();
-  const vault = await readVault();
+  let vault;
+  try {
+    vault = await readVault();
+  } catch (error) {
+    const status = await sessionStatus();
+    return {
+      ...status,
+      drafting,
+      error:
+        error instanceof Error
+          ? error.message
+          : "The local Upwork vault could not be read.",
+    };
+  }
   if (!vault.tokens) {
     return { ...(await sessionStatus()), drafting };
   }
@@ -18,7 +31,10 @@ export async function ensureAccountsSafe() {
     return {
       ...status,
       drafting,
-      error: error instanceof Error ? error.message : "Could not restore the Upwork session.",
+      error:
+        error instanceof Error
+          ? error.message
+          : "Could not restore the Upwork session.",
     };
   }
 }

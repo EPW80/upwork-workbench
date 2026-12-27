@@ -21,7 +21,7 @@ Start here, then read the package in order.
 Included:
 
 - Application source under `app/`, `components/`, `lib/`, and `mcp/`
-- Tests under `tests/`
+- Unit and integration tests under `tests/`, production browser tests and the local MCP fixture under `e2e/`
 - `.env.example`
 - `README.md` for day-to-day use
 - This handoff package
@@ -31,14 +31,15 @@ Excluded, and must stay local:
 - `.data/` — encrypted OAuth vault and key
 - `.env.local` and any real model keys
 - `node_modules/`, `.next/`
-- Untracked `public/` create-next-app SVGs
 
 ## Receiving developer checklist
 
-1. Clone `https://github.com/EPW80/upwork-workbench` and check out `cursor/upwork-mcp-workbench`.
+1. Clone `https://github.com/EPW80/upwork-workbench` and check out the default branch, `main`.
 2. Follow [docs/handoff/02-setup.md](docs/handoff/02-setup.md).
 3. Run the commands in [docs/handoff/08-verification.md](docs/handoff/08-verification.md).
 4. Sign in with a real Upwork freelancer account before judging live jobs or proposals.
 5. Read [docs/handoff/07-security.md](docs/handoff/07-security.md) before changing OAuth, writes, or hosting.
+
+After an uncertain confirmation, verify the original action on Upwork before creating a replacement. The in-memory confirmation ledger is lost on restart.
 
 Do not deploy this app to a public host. The OAuth callback and token vault are loopback-only.

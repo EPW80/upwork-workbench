@@ -16,6 +16,7 @@ A freelancer or agency user (`TALENT` or `FL_AGENCY`) working on their own machi
 - Encrypted local vault in `.data/`.
 - Desk views: matched jobs, saved jobs, proposals, invitations, offers, contracts, messages, profile.
 - Proposal flow: draft, preview, second confirmation, then `confirm_preview`. Binding money or contract actions finish on upwork.com when Upwork returns `finalize_url`.
+- Account-bound writes, independent milestone reviews and duplicate confirmation protection. An uncertain result requires checking Upwork before creating a replacement.
 - Optional Claude or OpenAI cover-letter draft. The draft never submits.
 - Local MCP bridge over Streamable HTTP (`/api/mcp`) and stdio (`npm run mcp`).
 
@@ -29,7 +30,7 @@ A freelancer or agency user (`TALENT` or `FL_AGENCY`) working on their own machi
 ## Repo
 
 - Remote: `https://github.com/EPW80/upwork-workbench`
-- Branch: `cursor/upwork-mcp-workbench`
+- Branch: `main`
 - Stack: Next.js 16.5.3 App Router, React 19.3.1, TypeScript, MCP TypeScript SDK v2 (`@modelcontextprotocol/client` and `@modelcontextprotocol/server`)
 
 Day-to-day run instructions also live in [README.md](../../README.md).
