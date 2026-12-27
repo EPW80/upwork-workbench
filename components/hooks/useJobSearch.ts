@@ -52,11 +52,6 @@ export function useJobSearch({
       session.setView("jobs");
     } catch (err) {
       if (generation === session.accountGeneration.current) {
-        if (
-          session.scheduleRateLimitRecovery(err, () => void loadDesk())
-        ) {
-          return;
-        }
         session.setError(
           err instanceof Error ? err.message : "Could not load the desk",
         );
@@ -127,13 +122,6 @@ export function useJobSearch({
         generation === session.accountGeneration.current &&
         request === searchRequest.current
       ) {
-        if (
-          session.scheduleRateLimitRecovery(err, () =>
-            void runSearch(submitted.mode, options),
-          )
-        ) {
-          return;
-        }
         session.setError(
           err instanceof Error ? err.message : "Search failed",
         );
@@ -180,13 +168,6 @@ export function useJobSearch({
         generation === session.accountGeneration.current &&
         request === jobRequest.current
       ) {
-        if (
-          session.scheduleRateLimitRecovery(err, () =>
-            openJob(job).then(() => undefined),
-          )
-        ) {
-          return;
-        }
         session.setError(
           err instanceof Error ? err.message : "Could not open job",
         );

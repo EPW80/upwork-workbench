@@ -98,11 +98,6 @@ export function useWorkList({
         generation === session.accountGeneration.current &&
         request === viewRequest.current
       ) {
-        if (
-          session.scheduleRateLimitRecovery(err, () => void loadView(next))
-        ) {
-          return;
-        }
         session.setError(
           err instanceof Error ? err.message : "Could not load that view",
         );
@@ -126,13 +121,6 @@ export function useWorkList({
       if (request === viewRequest.current) setWorkItems(payload);
     } catch (err) {
       if (request === viewRequest.current) {
-        if (
-          session.scheduleRateLimitRecovery(err, () =>
-            void refreshWorkList(target),
-          )
-        ) {
-          return;
-        }
         session.setError(
           err instanceof Error ? err.message : "Could not refresh the list",
         );
@@ -150,13 +138,6 @@ export function useWorkList({
       if (request === milestoneRequest.current) setMilestones(payload.items);
     } catch (err) {
       if (request === milestoneRequest.current) {
-        if (
-          session.scheduleRateLimitRecovery(err, () =>
-            void refreshMilestones(contractId),
-          )
-        ) {
-          return;
-        }
         session.setError(
           err instanceof Error ? err.message : "Could not load milestones",
         );
@@ -184,13 +165,6 @@ export function useWorkList({
         generation === session.accountGeneration.current &&
         request === roomRequest.current
       ) {
-        if (
-          session.scheduleRateLimitRecovery(err, () =>
-            void loadRoomMessages(id),
-          )
-        ) {
-          return;
-        }
         session.setError(
           err instanceof Error ? err.message : "Could not load messages",
         );
@@ -219,6 +193,7 @@ export function useWorkList({
 
   // Typing a room id supersedes any in-flight room history and approvals.
   function changeRoomId(value: string) {
+    session.clearRateLimitRetry();
     roomRequest.current += 1;
     setRoomId(value);
     setSelectedItem(null);

@@ -72,7 +72,8 @@ export function Workbench({
   });
   const confirmations = useConfirmations({ session, search, work });
 
-  const { status, view, busy, error, notice } = session;
+  const { status, view, error, notice } = session;
+  const busy = session.busy || Boolean(session.rateLimit);
 
   if (!status?.connected || !status.live) {
     return (
@@ -130,8 +131,10 @@ export function Workbench({
         status={status}
         connects={session.connects}
         busy={busy}
+        rateLimited={Boolean(session.rateLimit)}
         onRefresh={() => void session.refreshDashboard()}
         onSwitchAccount={() => {
+          session.clearRateLimitRetry();
           session.setChoosingAccount(true);
           session.setError("");
         }}
@@ -186,7 +189,7 @@ export function Workbench({
                 Most recent
               </button>
             </div>
-            {busy ? <p className="help">Working…</p> : null}
+            {busy && !session.rateLimit ? <p className="help">Working…</p> : null}
             {session.rateLimit ? (
               <RateLimitNotice rateLimit={session.rateLimit} />
             ) : null}

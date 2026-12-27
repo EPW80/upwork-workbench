@@ -64,8 +64,8 @@ export function useWorkbenchSession(options: SessionOptions) {
   const [writeFinalizeUrl, setWriteFinalizeUrl] = useState<string>();
   const accountGeneration = useRef(0);
   const writing = useRef(false);
-  const { rateLimit, scheduleRateLimitRecovery, clearRateLimitRetry } =
-    useRateLimit(() => setError(""));
+  const { rateLimit, waitForRetry, clearRateLimitRetry } =
+    useRateLimit();
 
   function resetAccountState() {
     accountGeneration.current += 1;
@@ -82,7 +82,17 @@ export function useWorkbenchSession(options: SessionOptions) {
   async function api<T>(path: string, init?: RequestInit): Promise<T> {
     const generation = accountGeneration.current;
     try {
-      return await requestJson<T>(path, init);
+      const read = !init?.method || init.method === "GET";
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await requestJson<T>(path, init);
+        } catch (error) {
+          if (generation !== accountGeneration.current ||
+              !(error instanceof ApiError) || error.status !== 429) throw error;
+          const retry = await waitForRetry(error, read && attempt === 0);
+          if (!retry || generation !== accountGeneration.current) throw error;
+        }
+      }
     } catch (err) {
       // A late 401 from another account must not sign the current account out.
       if (
@@ -133,7 +143,6 @@ export function useWorkbenchSession(options: SessionOptions) {
       if (generation === accountGeneration.current) {
         // A rate-limited write is never replayed automatically; the countdown
         // gates a fresh human confirmation.
-        if (scheduleRateLimitRecovery(err)) return undefined;
         if (
           !onError &&
           err instanceof ApiError &&
@@ -221,11 +230,6 @@ export function useWorkbenchSession(options: SessionOptions) {
       setDashboard(dash.dashboard);
     } catch (err) {
       if (generation === accountGeneration.current) {
-        if (
-          scheduleRateLimitRecovery(err, () => void refreshDashboard())
-        ) {
-          return;
-        }
         setError(
           err instanceof Error ? err.message : "Could not load the desk",
         );
@@ -273,7 +277,6 @@ export function useWorkbenchSession(options: SessionOptions) {
     chooseAccount,
     refreshDashboard,
     rateLimit,
-    scheduleRateLimitRecovery,
     clearRateLimitRetry,
   };
 }

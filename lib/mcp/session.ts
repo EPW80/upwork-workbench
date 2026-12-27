@@ -113,6 +113,16 @@ function createClient(): Client {
 
 function createTransport(provider: WorkbenchOAuthProvider, callback = false) {
   return new StreamableHTTPClientTransport(new URL(UPWORK_MCP_URL), {
+    fetch: async (input, init) => {
+      const response = await fetch(input, init);
+      if (response.status === 429) {
+        const hint = response.headers.get("retry-after");
+        const seconds = Number(hint) || (Date.parse(hint ?? "") - Date.now()) / 1000;
+        await response.body?.cancel();
+        throw new RateLimitError("Upwork rate limit reached.", seconds > 0 ? seconds : undefined);
+      }
+      return response;
+    },
     authProvider: callback ? provider : provider.transportAuth(),
   });
 }

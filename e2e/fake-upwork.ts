@@ -24,6 +24,8 @@ const tools = [
 
 export function createFakeUpwork(port: number) {
   let scenario: Scenario = "ok";
+  let limitedReads = 0;
+  let jobReads = 0;
   let previewNumber = 0;
   let lastPreviewId = "";
   let confirmCalls = 0;
@@ -34,14 +36,17 @@ export function createFakeUpwork(port: number) {
       if (request.url === "/__control" && request.method === "POST") {
         const body = (await readBody(request)) as {
           action?: string;
+          limitedReads?: number;
           confirmation?: Scenario;
           delayConfirm?: boolean;
         };
         if (body.action === "reset") {
           scenario = "ok";
+          limitedReads = 0;
           confirmCalls = 0;
           delayConfirm = false;
         } else {
+          if (body.limitedReads) { limitedReads = body.limitedReads; jobReads = 0; }
           if (body.confirmation) scenario = body.confirmation;
           delayConfirm = body.delayConfirm ?? delayConfirm;
         }
@@ -51,7 +56,7 @@ export function createFakeUpwork(port: number) {
       }
       if (request.method === "GET" && request.url === "/__stats") {
         response.writeHead(200, { "content-type": "application/json" });
-        response.end(JSON.stringify({ confirmCalls, lastPreviewId }));
+        response.end(JSON.stringify({ confirmCalls, lastPreviewId, jobReads }));
         return;
       }
       if (request.method !== "POST") {
@@ -119,6 +124,12 @@ export function createFakeUpwork(port: number) {
           ],
         };
       } else if (name === "find_jobs") {
+        jobReads++;
+        if (limitedReads > 0) {
+          limitedReads--;
+          response.writeHead(429, { "retry-after": "1" }).end();
+          return;
+        }
         if (values.action === "get") {
           data = {
             id: values.id ?? values.job_id,
@@ -225,11 +236,13 @@ export function createFakeUpwork(port: number) {
           await new Promise((resolve) => setTimeout(resolve, 250));
         if (scenario === "disconnect-once") {
           scenario = "ok";
+          limitedReads = 0;
           response.destroy();
           return;
         }
         if (scenario === "reject-once") {
           scenario = "ok";
+          limitedReads = 0;
           return rpcTool(
             response,
             requestBody.id,
