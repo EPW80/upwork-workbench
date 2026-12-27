@@ -41,6 +41,12 @@ export function cacheWriter() {
   };
 }
 
+export function cacheDrop(key: string) {
+  const entries = new Map(store());
+  entries.delete(key);
+  globalCache.__upworkWorkbenchCache = entries;
+}
+
 export function cacheClear(): void {
   globalCache.__upworkWorkbenchCache = new Map();
 }

@@ -1,4 +1,4 @@
-import { cacheClear, cacheGet, cacheWriter, sweepCache } from "@/lib/mcp/cache";
+import { cacheClear, cacheDrop, cacheGet, cacheWriter, sweepCache } from "@/lib/mcp/cache";
 import {
   AuthError,
   DeliveryUncertainError,
@@ -46,8 +46,9 @@ async function cachedCall(
   return payload.data;
 }
 
-export async function getDashboard() {
+export async function getDashboard(refresh = false) {
   const status = await sessionStatus();
+  if (refresh) cacheDrop(scopeKey(status.selectedAccount?.orgUid, "dashboard"));
   const data = await cachedCall(
     status.selectedAccount?.orgUid,
     "dashboard",
@@ -231,18 +232,20 @@ export async function getDraftContext(jobRef: string) {
   return { job, numericId, profile };
 }
 
-export async function listProposals() {
+export async function listProposals(cursor?: string) {
   return (
     await callUpwork("list_freelancer_proposals", {
       action: "list",
+      ...(cursor ? { cursor } : {}),
     })
   ).data;
 }
 
-export async function listInvitations() {
+export async function listInvitations(cursor?: string) {
   return (
     await callUpwork("list_freelancer_proposals", {
       action: "invitations",
+      ...(cursor ? { cursor } : {}),
     })
   ).data;
 }
@@ -400,8 +403,11 @@ export async function respondToInvitation(input: {
   return rememberIfPreview(ledger, payload.data, account, target);
 }
 
-export async function listOffers() {
-  return (await callUpwork("list_offers", { action: "list" })).data;
+export async function listOffers(page?: number) {
+  if (page !== undefined && (!Number.isSafeInteger(page) || page < 1)) {
+    throw new ValidationError("Offer page must be a positive integer.");
+  }
+  return (await callUpwork("list_offers", { action: "list", ...(page ? { page } : {}) })).data;
 }
 
 export async function respondToOffer(input: {

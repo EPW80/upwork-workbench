@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { CACHE_TTL_MS } from "../lib/config";
 import {
   cacheClear,
+  cacheDrop,
   cacheGet,
   cacheSet,
   cacheWriter,
@@ -56,4 +57,18 @@ describe("in-memory cache", () => {
     cacheClear();
     expect(cacheGet("c")).toBeUndefined();
   });
+});
+
+it("drops only the selected dashboard and rejects its stale result", () => {
+  cacheClear();
+  const late = cacheWriter();
+  cacheSet("a:dashboard", 10);
+  cacheSet("b:dashboard", 20);
+  cacheSet("a:profile", 30);
+  cacheDrop("a:dashboard");
+  late("a:dashboard", 11);
+  expect(cacheGet("a:dashboard")).toBeUndefined();
+  expect(cacheGet("b:dashboard")).toBe(20);
+  expect(cacheGet("a:profile")).toBe(30);
+  cacheClear();
 });

@@ -261,6 +261,11 @@ export function Workbench({
                 </button>
               ))
             : null}
+          {work.nextPage && (
+            <button className="ghost" disabled={busy} onClick={() => void work.loadMore()}>
+              Load more {view}
+            </button>
+          )}
           {view !== "jobs" && view !== "saved" && view !== "profile" &&
           work.workRows.length === 0 &&
           work.workItems !== null &&
