@@ -21,7 +21,6 @@ import {
 } from "@/lib/errors";
 import { cacheClear } from "@/lib/mcp/cache";
 import {
-  storedOAuthState,
   WorkbenchOAuthProvider,
 } from "@/lib/mcp/oauth-provider";
 import { buildToolCall, resolveToolName } from "@/lib/mcp/envelope";
@@ -42,7 +41,7 @@ import {
   PreviewLedger,
   type PendingPreview,
 } from "@/lib/security/confirm-gate";
-import { OAuthStateError, assertOAuthState } from "@/lib/security/oauth-state";
+import { assertOAuthState } from "@/lib/security/oauth-state";
 
 // Reads that are safe to retry once after the MCP session is reset.
 const READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
@@ -79,16 +78,9 @@ type LiveSession = {
   accounts: UpworkAccount[];
 };
 
-type PendingAuth = {
-  client: Client;
-  transport: StreamableHTTPClientTransport;
-  provider: WorkbenchOAuthProvider;
-};
-
 const globalState = globalThis as typeof globalThis & {
   __upworkWorkbench?: {
     live: LiveSession | null;
-    pending: PendingAuth | null;
     connecting: Promise<LiveSession> | null;
     previews: Map<string, PendingPreview>;
     generation: number;
@@ -99,7 +91,6 @@ function state() {
   if (!globalState.__upworkWorkbench) {
     globalState.__upworkWorkbench = {
       live: null,
-      pending: null,
       connecting: null,
       previews: new Map(),
       generation: 0,
@@ -330,7 +321,6 @@ export async function startOAuth(): Promise<
     }
   }
 
-  await closeQuietly(current.pending?.transport);
   assertActiveConnection(generation);
   const provider = new WorkbenchOAuthProvider(() =>
     assertActiveConnection(generation),
@@ -355,17 +345,11 @@ export async function startOAuth(): Promise<
       await closeQuietly(transport);
       throw new AuthError("Upwork did not return an authorization URL.");
     }
-    // Remember this authorization attempt durably so the callback can finish
-    // even if the desk restarts between Connect and the Upwork redirect.
-    const pendingState = provider.lastState ?? (await storedOAuthState());
-    if (!pendingState) {
+    try {
+      await provider.persistAttempt();
+    } finally {
       await closeQuietly(transport);
-      throw new AuthError("Upwork did not return an authorization state.");
     }
-    await updateVault((vault) => {
-      vault.pendingAuth = { state: pendingState, startedAt: Date.now() };
-    });
-    current.pending = { client, transport, provider };
     return {
       connected: false,
       authorizationUrl: provider.authorizationUrl.toString(),
@@ -377,108 +361,62 @@ const PENDING_AUTH_MISSING =
   "No Upwork sign-in is in progress. Start connect again.";
 const PENDING_AUTH_EXPIRED = "Upwork sign-in expired. Start connect again.";
 
-type PendingAuthOutcome = "consumed" | "missing" | "mismatch" | "expired";
-
-// Consume the stored pending flow inside one serialized vault write. The
-// state must match the callback, a replay finds nothing left to redeem, and
-// a stale callback for an older attempt cannot disturb a newer one.
-async function consumePendingAuth(
-  callbackState: string | null,
-): Promise<PendingAuthOutcome> {
-  let outcome: PendingAuthOutcome = "missing";
-  await updateVault((vault) => {
-    const pending = vault.pendingAuth;
-    if (!pending) return;
-    if (pending.state !== callbackState) {
-      outcome = "mismatch";
-      return;
-    }
-    const expired = Date.now() - pending.startedAt >= OAUTH_PENDING_TTL_MS;
-    outcome = expired ? "expired" : "consumed";
-    vault.pendingAuth = undefined;
-  });
-  return outcome;
-}
-
+// Claim exactly one flow. Only the winning callback retains its verifier.
 export async function finishOAuth(params: URLSearchParams): Promise<void> {
-  const current = state();
-  const generation = current.generation;
-  const pending = current.pending;
-  const callbackState = params.get("state");
-
-  const outcome = await consumePendingAuth(callbackState);
-  if (outcome === "mismatch") throw new OAuthStateError();
-  if (outcome === "expired") throw new Error(PENDING_AUTH_EXPIRED);
-  if (outcome === "missing") throw new Error(PENDING_AUTH_MISSING);
-
-  if (params.get("error")) {
-    if (pending) {
-      current.pending = null;
-      await closeQuietly(pending.transport);
-    }
-    throw new Error("Upwork sign-in was cancelled or rejected.");
-  }
-
-  if (pending) {
-    assertOAuthState(
-      pending.provider.lastState ?? callbackState ?? undefined,
-      callbackState,
-    );
-    try {
-      await pending.transport.finishAuth(params);
-    } catch (error) {
-      current.pending = null;
-      await closeQuietly(pending.transport);
-      if (error instanceof IssuerMismatchError) {
-        throw new Error("Authorization failed: issuer mismatch");
-      }
-      throw error;
-    }
-
-    await closeQuietly(pending.transport);
-    current.pending = null;
-  } else {
-    // The desk restarted between Connect and the callback. The vault still
-    // holds the client registration, discovery metadata, PKCE verifier and
-    // the consumed state, so a fresh transport can redeem the code.
-    const provider = new WorkbenchOAuthProvider(() =>
-      assertActiveConnection(generation),
-    );
-    const transport = createTransport(provider);
-    try {
-      await transport.finishAuth(params);
-    } catch (error) {
-      if (error instanceof IssuerMismatchError) {
-        throw new Error("Authorization failed: issuer mismatch");
-      }
-      throw error;
-    } finally {
-      await closeQuietly(transport);
-    }
-  }
-
-  assertActiveConnection(generation);
-  await getLiveSession();
-  // Single-use callback credentials are spent; drop the stale OAuth leftovers.
+  const generation = state().generation;
+  const redemption = crypto.randomUUID();
+  let verifier: string | undefined;
+  let expired = false;
   await updateVault((vault) => {
+    assertActiveConnection(generation);
+    const pending = vault.pendingAuth;
+    if (!pending) throw new Error(PENDING_AUTH_MISSING);
+    assertOAuthState(pending.state, params.get("state"));
+    const age = Date.now() - pending.startedAt;
+    expired = !Number.isFinite(age) || age < 0 || age >= OAUTH_PENDING_TTL_MS;
+    if (!expired && !params.has("error") && vault.oauthState === pending.state) {
+      verifier = vault.codeVerifier;
+      if (verifier) vault.redeeming = redemption;
+    }
+    vault.pendingAuth = undefined;
     vault.oauthState = undefined;
     vault.codeVerifier = undefined;
   });
+  if (expired) throw new Error(PENDING_AUTH_EXPIRED);
+  if (params.has("error")) throw new Error("Upwork sign-in was cancelled or rejected.");
+  if (!verifier) throw new Error(PENDING_AUTH_MISSING);
+
+  const provider = new WorkbenchOAuthProvider(
+    () => assertActiveConnection(generation), verifier, redemption,
+  );
+  const transport = createTransport(provider);
+  try {
+    await transport.finishAuth(params);
+  } catch (error) {
+    if (error instanceof IssuerMismatchError) {
+      throw new Error("Authorization failed: issuer mismatch");
+    }
+    throw error;
+  } finally {
+    await closeQuietly(transport);
+    await updateVault((vault) => {
+      if (vault.redeeming === redemption) vault.redeeming = undefined;
+    });
+  }
+  assertActiveConnection(generation);
+  await getLiveSession();
 }
 
 export async function disconnect(clearSecrets = true): Promise<void> {
   const current = state();
   const liveTransport = current.live?.transport;
-  const pendingTransport = current.pending?.transport;
   current.generation += 1;
   current.live = null;
-  current.pending = null;
   current.connecting = null;
   current.previews = new Map();
   cacheClear();
   await Promise.all([
     closeQuietly(liveTransport),
-    closeQuietly(pendingTransport),
     clearSecrets ? clearVaultSecrets() : undefined,
   ]);
 }
@@ -554,7 +492,7 @@ export async function sessionStatus() {
   return {
     connected: Boolean(live || vault.tokens),
     live: Boolean(live),
-    pendingAuth: Boolean(state().pending),
+    pendingAuth: Boolean(vault.pendingAuth && Date.now() - vault.pendingAuth.startedAt < OAUTH_PENDING_TTL_MS),
     mode: live?.mode ?? null,
     accounts: (live?.accounts ?? []).map((account) => ({
       name: account.name,

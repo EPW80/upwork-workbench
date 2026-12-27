@@ -30,6 +30,7 @@ export type VaultData = {
   lastIssuer?: string;
   codeVerifier?: string;
   oauthState?: string;
+  redeeming?: string;
   discovery?: OAuthDiscoveryState;
   selectedAccount?: SelectedAccount;
   // One pending OAuth flow: the state Upwork must echo back and the moment

@@ -111,8 +111,8 @@ describe("OAuth restart recovery", () => {
 
     const vault = await readVault();
     expect(vault.pendingAuth).toBeUndefined();
-    expect(vault.oauthState).toBeUndefined();
     expect(vault.codeVerifier).toBeUndefined();
+    expect(vault.oauthState).toBeUndefined();
     expect(vault.tokens?.access_token).toBe("restored");
   });
 
@@ -142,6 +142,8 @@ describe("OAuth restart recovery", () => {
 
     const vault = await readVault();
     expect(vault.pendingAuth).toBeUndefined();
+    expect(vault.codeVerifier).toBeUndefined();
+    expect(vault.oauthState).toBeUndefined();
     expect((await sessionStatus()).live).toBe(false);
   });
 
@@ -180,6 +182,46 @@ describe("OAuth restart recovery", () => {
 
     const vault = await readVault();
     expect(vault.pendingAuth).toBeUndefined();
+    expect(vault.codeVerifier).toBeUndefined();
+    expect(vault.oauthState).toBeUndefined();
     expect(mcp.finishAuthCount).toBe(0);
   });
+});
+
+it("does not erase a replacement flow while a callback fails", async () => {
+  mcp.finishAuthHook = async () => {
+    await updateVault((vault) => {
+      vault.oauthState = "replacement";
+      vault.codeVerifier = "new";
+      vault.pendingAuth = { state: "replacement", startedAt: Date.now() };
+    });
+    throw new Error("exchange failed");
+  };
+  await expect(finishOAuth(new URLSearchParams("state=state_1&code=x")))
+    .rejects.toThrow("exchange failed");
+  expect(await readVault()).toMatchObject({ oauthState: "replacement", codeVerifier: "new" });
+});
+
+it("rejects a malformed timestamp without attempting an exchange", async () => {
+  await updateVault((vault) => {
+    vault.pendingAuth = { state: "state_1", startedAt: Date.now() + 60000 };
+  });
+  await expect(finishOAuth(new URLSearchParams("state=state_1&code=x")))
+    .rejects.toThrow("expired");
+  expect((await readVault()).codeVerifier).toBeUndefined();
+});
+
+it("pairs the verifier with the state even when two starts interleave", async () => {
+  const { WorkbenchOAuthProvider } = await import("../lib/mcp/oauth-provider");
+  const first = new WorkbenchOAuthProvider();
+  const second = new WorkbenchOAuthProvider();
+  const state = await first.state();
+  const other = await second.state();
+  await first.saveCodeVerifier("first");
+  await second.saveCodeVerifier("second");
+  await first.redirectToAuthorization(new URL("https://example.org/?state=" + state));
+  await second.redirectToAuthorization(new URL("https://example.org/?state=" + other));
+  await second.persistAttempt();
+  await first.persistAttempt();
+  expect(await readVault()).toMatchObject({ oauthState: state, codeVerifier: "first" });
 });
