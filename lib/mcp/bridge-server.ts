@@ -205,6 +205,12 @@ export function createWorkbenchServer(): McpServer {
         jobId: z.string().trim().min(1).describe("Upwork job id"),
         coverLetter: z.string().describe("Reviewed cover letter"),
         chargedAmount: z.number().positive().finite().describe("Bid amount"),
+        screeningAnswers: z
+          .array(z.object({ question: z.string(), answer: z.string() }))
+          .optional()
+          .describe(
+            "Answers to the job's screening questions, as returned by prepare_proposal",
+          ),
         replacementVerified: z.boolean().optional().describe(
           "True only after checking Upwork following an uncertain submission",
         ),
@@ -213,12 +219,20 @@ export function createWorkbenchServer(): McpServer {
           .describe("Must be true after the freelancer reviews the draft."),
       }),
     },
-    async ({ jobId, coverLetter, chargedAmount, replacementVerified, confirmed }) =>
+    async ({
+      jobId,
+      coverLetter,
+      chargedAmount,
+      screeningAnswers,
+      replacementVerified,
+      confirmed,
+    }) =>
       runTool(() =>
         previewProposal({
           jobId,
           coverLetter,
           chargedAmount,
+          screeningAnswers,
           replacementVerified,
           confirmed,
         }),
