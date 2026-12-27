@@ -241,10 +241,12 @@ export function useWorkbenchSession(options: SessionOptions) {
 
   const connects = useMemo(() => {
     const dash = isRecord(dashboard) ? dashboard : undefined;
-    const nested = isRecord(dash?.dashboard) ? dash?.dashboard : dash;
+    const data = isRecord(dash?.data) ? dash.data : dash;
+    const summary = isRecord(data?.dashboard) ? data.dashboard : data;
+    const nested = isRecord(summary?.connects) ? summary.connects : summary;
     return (
       pickNumber(nested, ["connects", "connects_balance", "balance"]) ??
-      pickString(nested, ["connects_balance", "connects"])
+      pickString(nested, ["balance", "connects_balance", "connects"])
     );
   }, [dashboard]);
 

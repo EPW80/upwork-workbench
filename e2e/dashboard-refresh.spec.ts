@@ -15,5 +15,5 @@ test("Refresh re-fetches the dashboard bypassing the cache", async ({
   await asked;
   await expect(page.locator(".error")).toHaveCount(0);
   // The Connects chip still renders after the fresh load.
-  await expect(page.locator(".chip").filter({ hasText: /^Connects/ })).toBeVisible();
+  await expect(page.locator(".chip").filter({ hasText: /^Connects 12$/ })).toBeVisible();
 });

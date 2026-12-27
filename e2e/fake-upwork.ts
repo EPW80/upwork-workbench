@@ -169,7 +169,7 @@ export function createFakeUpwork(port: number) {
           };
         }
       } else if (name === "get_freelancer_dashboard") {
-        data = { connects: account === "org_a" ? 12 : 34 };
+        data = { data: { connects: { balance: account === "org_a" ? 12 : 34 } } };
       } else if (name === "get_messages") {
         data = values.room_id
           ? {
