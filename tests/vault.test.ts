@@ -207,3 +207,39 @@ describe("cross-process vault locking", () => {
     await holder;
   }, 20_000);
 });
+
+describe("refresh ownership", () => {
+  it("shares a rotation and skips the second exchange", async () => {
+    const { WorkbenchOAuthProvider } = await import("../lib/mcp/oauth-provider");
+    const before = await updateVault(v => {
+      v.tokens = { access_token: "old", token_type: "Bearer" } as never;
+    });
+    let exchanges = 0;
+    const rotate = () => {
+      const provider = new WorkbenchOAuthProvider();
+      return provider.refresh(before, async () => {
+        exchanges++;
+        await provider.saveTokens({ access_token: "new", token_type: "Bearer" } as never);
+      });
+    };
+    await Promise.all([rotate(), rotate()]);
+    expect(exchanges).toBe(1);
+    expect((await readVault()).tokens?.access_token).toBe("new");
+  });
+
+  it.each(["disconnect", "switch"])("rejects a delayed rotation after %s", async action => {
+    const { WorkbenchOAuthProvider } = await import("../lib/mcp/oauth-provider");
+    const provider = new WorkbenchOAuthProvider();
+    const before = await updateVault(v => {
+      v.tokens = { access_token: "old", token_type: "Bearer" } as never;
+    });
+    await expect(provider.refresh(before, async () => {
+      if (action === "disconnect") await clearVaultSecrets();
+      else await updateVault(v => {
+        v.selectedAccount = { orgUid: "other", name: "B", role: "TALENT", roleLabel: "Freelancer" };
+      });
+      await provider.saveTokens({ access_token: "late", token_type: "Bearer" } as never);
+    })).rejects.toThrow("session changed");
+    expect((await readVault()).tokens?.access_token).not.toBe("late");
+  });
+});

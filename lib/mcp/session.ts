@@ -111,9 +111,9 @@ function createClient(): Client {
   );
 }
 
-function createTransport(provider: WorkbenchOAuthProvider) {
+function createTransport(provider: WorkbenchOAuthProvider, callback = false) {
   return new StreamableHTTPClientTransport(new URL(UPWORK_MCP_URL), {
-    authProvider: provider,
+    authProvider: callback ? provider : provider.transportAuth(),
   });
 }
 
@@ -389,7 +389,7 @@ export async function finishOAuth(params: URLSearchParams): Promise<void> {
   const provider = new WorkbenchOAuthProvider(
     () => assertActiveConnection(generation), verifier, redemption,
   );
-  const transport = createTransport(provider);
+  const transport = createTransport(provider, true);
   try {
     await transport.finishAuth(params);
   } catch (error) {
